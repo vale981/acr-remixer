@@ -30,6 +30,34 @@ class Lod:
     index_bufs: list  # [(data_offset, byte_count, width)]
 
 
+def _vertex_end(b: bytes, p0: int, n: int) -> int:
+    """Where a LOD's vertex data (positions, tangents, UVs, colours) ends, from the buffers' own headers;
+    the positions' end if the headers don't add up. Index buffers are searched from here: with many UV
+    channels (Monte Carlo: 5) the UV and colour data hold runs that look like small index buffers, and
+    clipping those would overwrite vertex data and the colour buffer's header."""
+    j = p0 + 12 * n
+    try:
+        num_tex, nv, _, _ = struct.unpack_from("<IIII", b, j + 2)
+        te, tc = struct.unpack_from("<iI", b, j + 18)
+        if nv != n or tc != n or te not in (8, 16) or not 1 <= num_tex <= 8:
+            return j
+        j += 26 + te * tc
+        ue, uc = struct.unpack_from("<iI", b, j)
+        if ue not in (4, 8) or uc != n * num_tex:
+            return p0 + 12 * n
+        j += 8 + ue * uc + 2
+        _, cn = struct.unpack_from("<II", b, j)
+        j += 8
+        if cn:
+            ce, cc = struct.unpack_from("<iI", b, j)
+            if ce != 4 or cc != cn:
+                return p0 + 12 * n
+            j += 8 + ce * cc
+    except struct.error:
+        return p0 + 12 * n
+    return j if j <= len(b) else p0 + 12 * n
+
+
 def find_lods(b: bytes) -> list[Lod]:
     pos = []
     i = 0
@@ -55,7 +83,9 @@ def find_lods(b: bytes) -> list[Lod]:
     lods = []
     for k, (p0, n) in enumerate(pos):
         end = pos[k + 1][0] - 16 if k + 1 < len(pos) else len(b)
-        j = p0 + 12 * n
+        j = _vertex_end(b, p0, n)
+        if j > end:
+            j = p0 + 12 * n
         bufs = []
         while True:
             q = b.find(b"\x01\x00\x00\x00", j + 4, end - 8)  # elem_size == 1
