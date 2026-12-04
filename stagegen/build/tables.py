@@ -211,6 +211,55 @@ class Table:
                 continue
             k += 1
 
+    # -- rows from another version of the same table (another mod's)
+    def shares_names(self, other: Table, n: int) -> bool:
+        """Whether both name maps start with the same n names (mods that add rows keep the base
+        game's names where they were and append theirs)."""
+        return len(self.names) >= n and len(other.names) >= n and self.names[:n] == other.names[:n]
+
+    def import_row(self, src: Table, name: str, common: int) -> bytearray:
+        """Copy row `name` of `src` (another version of this table whose first `common` names are
+        ours too). FName references to names past `common` are translated to our name map; those
+        before it mean the same in both and stay as they are."""
+        out = bytearray(src.row(name))
+        k = 0
+        while k <= len(out) - 8:
+            ni, nn = struct.unpack_from("<ii", out, k)
+            if common <= ni < len(src.names) and nn == 0:
+                struct.pack_into("<ii", out, k, self.idx(src.names[ni]), 0)
+                k += 8
+                continue
+            k += 1
+        if self.names[struct.unpack_from("<i", out, 0)[0]] != name:
+            raise ValueError(f"row {name}: its name did not survive the copy")
+        self.rows.append([name, out])
+        return out
+
+    def handle_arrays(self, row: bytes) -> list[tuple[str, list[str]]]:
+        """The arrays of row handles in a row: [(table, [row names])]. A run of handles into one
+        table counts only when the i32 before it is its length (a single handle is not an
+        array)."""
+        out = []
+        k = 0
+        while k <= len(row) - 18:
+            if row[k] == 0 and row[k + 1] == 5:
+                ti = struct.unpack_from("<i", row, k + 2)[0]
+                if 0 <= ti < len(self.names) and k >= 4:
+                    n = 0
+                    while (
+                        k + 18 * (n + 1) <= len(row)
+                        and row[k + 18 * n : k + 18 * n + 2] == b"\x00\x05"
+                        and struct.unpack_from("<i", row, k + 18 * n + 2)[0] == ti
+                    ):
+                        n += 1
+                    if struct.unpack_from("<i", row, k - 4)[0] == n:
+                        rows = [self.names[struct.unpack_from("<i", row, k + 18 * j + 10)[0]] for j in range(n)]
+                        out.append((self.names[ti], rows))
+                        k += 18 * n
+                        continue
+            k += 1
+        return out
+
     def set_float(self, row: bytearray, old: float, new: float, nth: int = 0):
         pat = struct.pack("<f", old)
         k = -1
@@ -236,7 +285,12 @@ T_LOCATIONS = DB + "TrackSelection/DT_TracksLocations.uasset"
 T_TEXTURES = DB + "TrackSelection/DT_TracksTextures.uasset"  # row name -> menu picture
 
 
-TABLES_PAK = "pakchunk99-Tables_Stagegen_9_P"  # "_Stagegen_": never read back as source data
+# "_Stagegen_": never read back as source data. The number before _P sets the load order among
+# mods (iostore.pak_order): this container holds every other mod's menu rows plus ours, so it
+# must win over theirs: a mod that adds a stage the same way (e.g. a "..._registry_99_P") would
+# otherwise hide our stages from the menu.
+TABLES_PAK = "pakchunk99-Tables_Stagegen_9999_P"
+OLD_TABLES_PAKS = ("pakchunk99-Tables_Stagegen_9_P",)  # earlier names: removed on rewrite
 STAGE_META = ".stagegen.json"  # next to an own-level container: {level, name, display, ...}
 
 
@@ -246,6 +300,8 @@ def build_tables(fs, stages: list[dict]) -> tuple[dict, list[str]]:
     but not stagegen containers). Returns ({table path: package bytes}, notes)."""
     tabs = {p: Table(Package(fs.read(p))) for p in (T_LEVELS, T_TRACKS, T_VARIANTS, T_LOCATIONS, T_TEXTURES)}
     notes = []
+    for p, t in tabs.items():
+        notes += _merge_mods(fs, p, t)
     for s in stages:
         notes += _add_stage(
             tabs[T_LEVELS],
@@ -260,6 +316,58 @@ def build_tables(fs, stages: list[dict]) -> tuple[dict, list[str]]:
             stats={"length_km": s.get("length_km"), "elevation": s.get("elevation")},
         )
     return {p: t.build() for p, t in tabs.items()}, notes
+
+
+def _merge_mods(fs, path: str, t: Table) -> list[str]:
+    """Bring into `t` (the version of a table the game would use: the last loaded) what every
+    other mod's version adds: rows it has and `t` lacks, and row handles it appends to an array
+    of a row both have (e.g. a stage added to a location's Tracks). Without this, of several mods
+    that each add stages by replacing the table, only the last one's stages show in the menu.
+    A mod whose name map doesn't start with the base game's names is left out (noted)."""
+    import os
+
+    versions = [c for c in fs.containers if path in c.files]
+    base = [c for c in versions if os.path.basename(os.path.dirname(c.utoc)) != "~mods"]
+    mods = [c for c in versions if c not in base]
+    if len(mods) < 2 or not base:
+        return []  # one mod or none: `t` is all there is
+    common = len(Table(Package(base[-1].read(path))).names)
+    notes = []
+    table = path.rsplit("/", 1)[-1].removesuffix(".uasset")
+    winner = fs.index[path][0]
+    for c in reversed(mods):  # the most important first
+        if c is winner:
+            continue
+        mod = os.path.basename(c.utoc)
+        try:
+            src = Table(Package(c.read(path)))
+        except ValueError as e:
+            notes.append(f"{table} of {mod} not read ({e}): its rows left out")
+            continue
+        if not (t.shares_names(src, common)):
+            notes.append(f"{table} of {mod}: names in another order, its rows left out")
+            continue
+        have = {n for n, _ in t.rows}
+        added = [n for n, _ in src.rows if n not in have]
+        for n in added:
+            t.import_row(src, n, common)
+        grown = 0
+        for n, r in src.rows:
+            if n in added:
+                continue
+            mine = t.row(n)
+            arrays = dict(t.handle_arrays(mine))
+            for tab, rows in src.handle_arrays(r):
+                if tab not in arrays or not arrays[tab]:
+                    continue
+                for new in rows:
+                    if new not in arrays[tab]:
+                        t.append_handle(mine, tab, new, arrays[tab][-1])
+                        arrays[tab].append(new)
+                        grown += 1
+        if added or grown:
+            notes.append(f"{table}: {len(added)} rows and {grown} list entries from {mod}")
+    return notes
 
 
 def stage_entries(
@@ -415,9 +523,10 @@ def write_tables_container(paks_dir: str) -> list[str]:
 
     mods = os.path.join(paks_dir, "~mods")
     base = os.path.join(mods, TABLES_PAK)
-    for ext in (".utoc", ".ucas", ".pak"):
-        if os.path.exists(base + ext):
-            os.remove(base + ext)
+    for name in (TABLES_PAK, *OLD_TABLES_PAKS):
+        for ext in (".utoc", ".ucas", ".pak"):
+            if os.path.exists(os.path.join(mods, name + ext)):
+                os.remove(os.path.join(mods, name + ext))
     stages = []
     for p in sorted(glob.glob(os.path.join(mods, "*" + STAGE_META))):
         if os.path.exists(p[: -len(STAGE_META)] + ".utoc"):

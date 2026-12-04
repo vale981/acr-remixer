@@ -692,7 +692,7 @@ def installed_stages(paks: str | None) -> list[str]:
 def _uninstall(a, quiet: bool = False) -> int:
     """Remove one installed stage (a.stage: level name or container name) or all."""
     import glob
-    from .build.tables import TABLES_PAK
+    from .build.tables import OLD_TABLES_PAKS, TABLES_PAK
 
     want = getattr(a, "stage", None)
     removed = 0
@@ -705,8 +705,9 @@ def _uninstall(a, quiet: bool = False) -> int:
             if not quiet:
                 print("removed", p)
     if not want:
-        for p in glob.glob(os.path.join(_mods_dir(a.paks), TABLES_PAK + ".*")):
-            os.remove(p)
+        for t in (TABLES_PAK, *OLD_TABLES_PAKS):
+            for p in glob.glob(os.path.join(_mods_dir(a.paks), t + ".*")):
+                os.remove(p)
     if not quiet and not removed:
         print("nothing to remove")
     return _refresh_tables(a) if want else 0

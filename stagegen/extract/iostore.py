@@ -227,18 +227,35 @@ class Container:
         return self.read_entry(self.files[path])
 
 
+def pak_order(utoc: str) -> int:
+    """The game's load order of a container among those in one folder (higher wins), as Unreal's
+    pak loader works it out from the name: <name>_P gets 100, <name>_<N>_P gets (N + 1) * 100,
+    so a mod named ..._99_P overrides one named ..._9_P; others 0."""
+    stem = os.path.basename(utoc).rsplit(".", 1)[0]
+    if not stem.endswith("_P"):
+        return 0
+    parts = stem[:-2].rsplit("_", 1)
+    n = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else 0
+    return (n + 1) * 100 if n >= 1 else 100
+
+
+def mod_containers(paks_dir: str) -> list[str]:
+    """The .utoc of the mods in ~mods, in the game's load order (pak_order, then name), without
+    our own generated containers (never read back as source data)."""
+    return sorted(
+        (p for p in glob.glob(os.path.join(paks_dir, "~mods", "*.utoc")) if "_Stagegen_" not in os.path.basename(p)),
+        key=lambda p: (pak_order(p), os.path.basename(p).lower()),
+    )
+
+
 class GameFS:
-    """All containers of an install, base game first, mods last (mods override)."""
+    """All containers of an install, base game first, mods last (mods override), the mods in
+    the game's load order (pak_order, then name)."""
 
     def __init__(self, paks_dir: str, include_mods: bool = False):
         paths = sorted(glob.glob(os.path.join(paks_dir, "*.utoc")))
         if include_mods:
-            # never read our own generated containers back as source data
-            paths += sorted(
-                p
-                for p in glob.glob(os.path.join(paks_dir, "~mods", "*.utoc"))
-                if "_Stagegen_" not in os.path.basename(p)
-            )
+            paths += mod_containers(paks_dir)
         self.containers = [Container(p) for p in paths]
         self.index: dict[str, tuple[Container, int]] = {}
         self.by_chunk: dict[bytes, tuple[Container, int]] = {}
