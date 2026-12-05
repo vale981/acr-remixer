@@ -128,6 +128,26 @@ edges). Pieces are generated from key + seed, nothing is pre-built.
   remixer; share codes are a list of keys and seeds; later the GUI can build
   a stage written as pacenotes.
 
+Ways to describe a stage (all end as the same piece sequence; thoughts):
+
+1. **Mix in percentages:** e.g. 30 % fast (5-6), 50 % medium (3-4), 20 %
+   slow (1-2, hairpins), plus length and character (flat, rolling, mountain).
+2. **Style of a real stage:** "drives like Hafren South": that stage's
+   corner sequences, lengths and grades drive the generator; combined with
+   (1) by reweighting the chain to the requested mix, so the rhythm stays
+   realistic (a braking zone after a fast section, not a hairpin out of a 6).
+3. **Pacenotes in, stage out:** written in the co-driver's language, e.g.
+   `L4 long into R2 tightens 100 crest R5 50 L3`: `into` = no straight,
+   `100` = 100 m straight, modifiers pick the piece's shape. Mixed forms too:
+   random, but "a hairpin at 2 km", "the last kilometre fast".
+
+Refinements: severity (radius, speed) and turn angle are separate keys (an
+L4 can be a kink or a 90-degree corner; the arc length follows); a fixed
+sequence can cross itself, so straight lengths, exact angles and elevation
+are adjusted to resolve it, keeping the sequence, and the tool says so when
+it can't; the built stage's pacenotes are regenerated and compared with the
+request; road width, verges and foliage follow the host location.
+
 First step: a "synthetic piece": a host stage with all tiles hidden, one
 template mesh with the generated road and generated collision, driven with
 the existing route, pacenote and tour tools.
