@@ -68,6 +68,21 @@ already does.
 stays the way to get the real stages; this is a second kind of stage next to
 it, not a replacement.
 
+**First feasibility result (2026-12-05):** a level cooked by the stock UE
+5.6.1 engine **loads and renders in ACR**: a generated 1.8 km road and terrain
+strip (geometry from Python, assets built by editor Python with Geometry
+Script, cooked by UAT into its own chunk, installed in `~mods`, opened with
+LoadTrace, photographed with the direct tour). Findings:
+
+- Cook with **versioned properties** (`BuildCookRun ... -VersionCookedContent`).
+  The default unversioned cook crashes even for an empty level ("Bad import
+  index" in a light component): ACR's engine classes differ from stock, and
+  unversioned data only matches identical class layouts.
+- Editor build ~20 s, cook ~25 s, load in the game ~25 s.
+- Own materials don't render yet (engine checker fallback); next: the game's
+  own materials through never-cooked stand-ins, then collision and the rally
+  actors for a drive.
+
 ### Why
 
 Instead of cutting existing stages apart and gluing them back together,
