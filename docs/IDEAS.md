@@ -79,9 +79,47 @@ LoadTrace, photographed with the direct tour). Findings:
   index" in a light component): ACR's engine classes differ from stock, and
   unversioned data only matches identical class layouts.
 - Editor build ~20 s, cook ~25 s, load in the game ~25 s.
-- Own materials don't render yet (engine checker fallback); next: the game's
-  own materials through never-cooked stand-ins, then collision and the rally
-  actors for a drive.
+- Own materials don't render (engine checker fallback); **the game's own
+  materials work** through stand-ins at their exact paths in a never-cooked
+  folder (`DirectoriesToNeverCook`, `[CookSettings]
+  CookContentMissingSeverity=Warning`). The parent materials without masks
+  show only their first layer; the game paints road, verge and grass with
+  per-tile mask virtual textures (`MasksA`/`MasksB`: a 9-material blend).
+
+### Minimum product and the chosen route (2026-12-05)
+
+Minimum product: a gravel, snow or tarmac road with interesting turns and
+pacenotes, some trees and shrubs, inspired by the real stages.
+
+The car drives on the stage's **baked collision** (`DA_<Location>BakedData`),
+which the remixer already writes, so the synthetic stages build on the
+remixer instead of on a fully cooked level:
+
+- **Host:** a remixer level of the chosen surface (Wales gravel, Sweden snow,
+  Monte Carlo tarmac) brings sky, light, weather, start/finish, timing, route
+  spline, menu entry and install.
+- **Route:** a generator for interesting turns, with curvature, corner
+  sequences and crests from the real route splines; pacenotes from
+  `stagegen/pacenotes.py`.
+- **Geometry:** the host's tiles hidden; generated road and terrain with the
+  host's road and terrain materials, written into **template meshes** cooked
+  once by us and shipped (our writer fills in vertices and triangles, as
+  `mesh_clip.py` rewrites cooked meshes): **players need no Unreal**.
+- **Collision:** generated from the same geometry into the baked collision.
+- **Foliage:** the host's trees and shrubs placed by rules (instances, as
+  the remixer already moves them).
+
+First step: a "synthetic piece": a host stage with all tiles hidden, one
+template mesh with the generated road and generated collision, driven with
+the existing route, pacenote and tour tools.
+
+Libraries (GPL-compatible, few new dependencies for the frozen backend):
+pyfastnoiselite or opensimplex (terrain noise), scipy `stats.qmc.PoissonDisk`
+(foliage spacing), scipy splines or pyclothoids (clothoid road curves),
+shapely (road corridors and clearances), optionally trimesh;
+`scipy.spatial.Delaunay` or mapbox_earcut for triangulation (not `triangle`:
+its licence is not GPL-compatible). Erosion, if ever: a small numpy
+implementation.
 
 ### Why
 
