@@ -62,40 +62,82 @@ already does.
   hour with UE4SS): while driving Hafren South, load Hafren North as an
   instance and check whether its cells appear.
 
-## Completely synthetic stages from existing assets
+## Fully procedural stages from the game's assets
 
-Instead of cutting existing stages, generate the road itself: a new
-centreline (curves, crests, junction-free), a road and terrain mesh lofted
-along it, and the stage dressed with the game's own assets, referenced by
-path rather than copied: road and terrain materials, forest and grass
-meshes, rocks, signs, spectators. Unlimited variety, any length, and no
-seams between pieces.
+**Status:** planned, after the current round of visual fixes. The remixer
+stays the way to get the real stages; this is a second kind of stage next to
+it, not a replacement.
 
-What exists: the early prototype generated synthetic layouts
-(`stagegen/fake.py`) and connector pieces between real ones
-(`stagegen/connector.py`: Hermite curves matching heading, grade and width);
-pacenotes can be generated from any geometry (`stagegen/pacenotes.py`).
+### Why
 
-What it would take:
+Instead of cutting existing stages apart and gluing them back together,
+generate the whole stage: a new centreline, road and terrain built along it
+in one piece, dressed with the game's own assets. Unlimited variety, any
+length, and above all **no joins**: nearly every visual fault of remixed
+stages comes from them (steps and coarse ground at joins, filler slabs,
+mountains, forests and rock faces that floated where their original ground
+used to be). It is less of a hack in the geometry. It moves the difficulty
+into the toolchain and into making it look good.
 
-- Mesh generation: road cross-section (surface, verges, ditches) and terrain
-  with plausible UVs, normals, tangents and LODs, written as cooked static
-  meshes (`mesh_clip.py`/`hlod.py` already rewrite cooked mesh data, but
-  never create one from scratch).
-- Collision (baked data) with the right physical materials, so gravel drives
-  like gravel.
-- Scattering: forest, grass and props placed by rules (distance to the road,
-  slope, density), as HISM instances.
-- A level from scratch: World Partition cells and runtime hash for a world
-  no source level describes (today every cell starts as a copy), route
-  spline, start/finish and spectator actors.
-- Looks: hand-made stages have detail (texture blending, decals, rocks in
-  the verge) that rules only approximate; expect it to look more generic.
+### What exists
 
-Estimate: weeks, not days; the biggest single step is writing new cooked
-meshes and cells instead of copying and moving existing ones. A cheap first
-step: one synthetic connector piece between two real pieces, lofted from
-`connector.py`, inside an otherwise normal build.
+- Synthetic layouts from the early prototype (`stagegen/fake.py`) and
+  connector pieces between real ones (`stagegen/connector.py`: Hermite curves
+  matching heading, grade and width).
+- Pacenotes from any geometry (`stagegen/pacenotes.py`), menu tables and
+  menu maps (`build/tables.py`, `build/menu_map.py`), install/uninstall, the
+  drive check and the direct camera tour (`tools/acr_tour.py`): all of it
+  works for a procedural stage too.
+- The game's engine version (UE 5.6) and its source, built, outside the repo.
+
+### Two ways to build the level
+
+1. **Write cooked data ourselves** (as the remixer does): new static meshes
+   with LODs, baked Chaos collision with physical materials, World Partition
+   cells and runtime hash, HISM instances, all written in Python.
+   `mesh_clip.py`/`hlod.py` only rewrite existing cooked meshes; creating
+   meshes, and especially baked collision, from scratch is a project of its
+   own.
+2. **Let the engine cook it** (the usual modding route, preferred): a UE 5.6
+   project named like the game, with stand-in assets at the game's paths
+   (materials, meshes, blueprints the stage refers to), the level generated
+   with editor Python (road and terrain meshes, collision, World Partition,
+   HLODs, foliage), cooked by the engine into an IoStore container that
+   refers to the game's real assets by path. The engine then writes all the
+   formats we would otherwise reverse-engineer.
+
+   Biggest unknown: whether Kunos changed the engine in ways that break mod
+   cooking (custom physical surfaces, shaders, package or class versions).
+   Engine code and editor projects stay **outside the repository** (Epic
+   EULA); the repo would hold only the generator scripts.
+
+### Making it look like a rally stage
+
+A road with scattered trees looks generic quickly. The good version is a
+**hybrid**: generate road and terrain, then kit-bash the game's own pieces
+along them by rules (distance to the road, slope, side, density): verges,
+ditches, rock cuts and rock faces, walls, barriers, signs, buildings and
+villages, the game's foliage sets, road and terrain materials with their
+texture blending, decals for wear. One environment per stage (Wales, Greece,
+...) with that rally's kit, sky and lighting.
+
+Driving feel needs its own tuning: camber, crests, bumps, edge drop-offs,
+the right physical surface under the wheels (the drive check measures it).
+
+### Steps
+
+1. **Feasibility test** (days): a 1-2 km road over generated terrain with a
+   game road material and collision, cooked through the stand-in project;
+   install, load and drive it with the direct tour. If ACR refuses it, we
+   know before investing more; then fall back to (1) or drop the idea.
+2. Road cross-section generator (surface, verges, ditches) and terrain
+   around it, with plausible UVs and LODs; collision with physical materials.
+3. Scattering with one rally's kit; start/finish, route spline, splits,
+   pacenotes, menu entry.
+4. More environments; the GUI gets a "procedural" mode next to the remixer
+   (seed, length, character: twisty/fast, forest/open).
+
+Estimate: weeks after a successful feasibility test.
 
 ## Other open items
 
@@ -151,8 +193,8 @@ step: one synthetic connector piece between two real pieces, lofted from
   can't be written here. Retry only with a new idea.
 - **Error when leaving a stage** reported by one user (UE error on exit); not
   reproducible here, details requested.
-- **Track preview maps in the game:** the stage menu and the in-stage map
-  still show the original stage's route. Draw the new route into the map
-  texture (or replace it) when building.
+- **Track preview maps in the game:** the stage menu shows the new route
+  map and elevation profile since 0.4.3; whether the in-stage map still
+  shows the original route is unchecked.
 - **Option to switch pacenotes off entirely** (no co-driver calls), for
   driving blind or learning a stage by heart.
