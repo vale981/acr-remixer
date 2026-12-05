@@ -158,6 +158,9 @@ local function step()
         place(points[i])
         state, t = "hold", 0
     elseif state == "hold" and t >= 4 then              -- 1 s to stream (all cells are loaded), then shoot
+        -- the game's own screenshot (Saved/Screenshots): independent of other
+        -- windows on the screen; the host falls back to a screen grab
+        pcall(function() console("shot") end)
         print(string.format("[StageTest] at %s want=(%.0f, %.0f) cam=%s\n", points[i][1],
             points[i][2] / 100, points[i][3] / 100, cam_text()))
         state, t = "shot", 0

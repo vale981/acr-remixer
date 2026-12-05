@@ -40,6 +40,34 @@ def install_mod():
     return dst
 
 
+GAME_SHOTS = os.path.join(os.environ.get("LOCALAPPDATA", ""), "acr", "Saved", "Screenshots")
+
+
+def game_shot(path: str, w: int, since: float, wait: float = 3.0) -> bool:
+    """The game's own screenshot (console `shot`, written by StageTest) taken
+    after `since`, as a jpg at `path`; False if none arrives in time."""
+    from PIL import Image
+
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        new = [
+            p for p in glob.glob(os.path.join(GAME_SHOTS, "**", "*.png"), recursive=True) if os.path.getmtime(p) > since
+        ]
+        if new:
+            p = max(new, key=os.path.getmtime)
+            time.sleep(0.2)  # let the writer finish
+            try:
+                img = Image.open(p)
+                img.thumbnail((w, w * 9 // 16))
+                img.convert("RGB").save(path, quality=70)
+                os.remove(p)
+                return True
+            except OSError:
+                pass
+        time.sleep(0.1)
+    return False
+
+
 def points_for(build_dir: str, every: float):
     sys.path.insert(0, HERE)
     from acr_autopilot import route_from_container
@@ -125,7 +153,8 @@ def main():
                 lab = part[3:].split(" ")[0]
                 time.sleep(0.1)
                 path = os.path.join(a.out, f"{len(got):02d}_{lab}.jpg")
-                shot(path, 480)
+                if not game_shot(path, 480, time.time() - 1.0):
+                    shot(path, 480)  # screen grab: whatever window is in front ends up in it
                 got.append((lab, path))
                 print("shot", lab, part[3:].split("\n")[0][:60], flush=True)
             elif part.startswith("done"):
