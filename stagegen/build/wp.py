@@ -96,6 +96,12 @@ class WPConfig:
     filler: bool = True  # backdrop terrain becomes ground under the whole new stage
     filler_below: float = 1.5  # m: filler sits this far below the stage terrain
     filler_extra: int = 24  # at most this many extra filler tiles (cloned backdrop actors, own level only)
+    # experimental, off by default: spare backdrop tiles (clear of the tiles under
+    # the stage) stay in place as surrounding landscape, height-blended towards
+    # the stage within this distance, unchanged beyond. Munster's horizon gains
+    # its lake and mountains, but Elatia shows tile edges hanging in the sky;
+    # 0: hide them all
+    filler_keep_far_m: float = 0.0
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1198,6 +1204,20 @@ def build_wp_stage(
     # ---- packages
     pk_paths = [ws.main] + ws.cells
     pkgs = {p: Package(fs.read(p)) for p in pk_paths}
+    # backdrop tile actors are named after their mesh (SM_<prefix>TerrainXXYY),
+    # except on Munster (SM_Munster_Terrain_Piece_4_7): there they went unseen,
+    # stayed where they were as distant scenery and showed as landscape in the
+    # sky. Tiles are keyed by their mesh name; bd_key maps an actor to its tile.
+    bd_tile: dict[str, str] = {}
+    main_pk0 = pkgs[ws.main]
+    for e_, mesh_ in _giant_mesh_components(fs, main_pk0, cfg.giant_mesh_m).items():
+        if "/MeshesTerrain/" in mesh_ and bd_re.match(mesh_.rsplit("/", 1)[-1]):
+            bd_tile[main_pk0.exports[main_pk0.exports[e_].outer].name] = mesh_.rsplit("/", 1)[-1]
+    bd_actor = {t: a for a, t in bd_tile.items()}  # tile -> its actor (when named otherwise)
+
+    def bd_key(actor: str):
+        return actor if bd_re.match(actor) else bd_tile.get(actor)
+
     pkg_src = {p: 0 for p in pk_paths}
     # other levels: their cells that belong to no data layer (terrain, trees,
     # scenery; a variant's gameplay actors and rally props stay behind)
@@ -1230,8 +1250,8 @@ def build_wp_stage(
     tile_occ: dict = {}  # name -> occupancy raster (the meshes have holes)
     main_pk = pkgs[ws.main]
     for c in decode_components(main_pk, rules):
-        own = main_pk.exports[c.owner].name if c.owner < len(main_pk.exports) else ""
-        if not (c.root and c.loc is not None and bd_re.match(own)):
+        own = bd_key(main_pk.exports[c.owner].name if c.owner < len(main_pk.exports) else "")
+        if not (c.root and c.loc is not None and own):
             continue
         mp = next((x for x in fs.index if x.endswith(f"/{own}.uasset") and "/MeshesTerrain/" in x), None)
         if mp is None:
@@ -1326,11 +1346,38 @@ def build_wp_stage(
             filler_plan[n] = sh
         for n in free_t[len(cells) :]:
             filler_plan[n] = "hide"
+        # spare tiles stay where they are as the surrounding landscape (Munster's
+        # valley and lake; hidden, the horizon was empty or showed voids): their
+        # height blends from the stage's height field near the new road to their
+        # own beyond filler_keep_far_m ("blend"; unchanged beyond: "keep"), so the
+        # ground runs on without gaps or hanging edges (kept unchanged near the
+        # stage, a tile's edge hung 175 m above the finish, seen from below as
+        # upside-down landscape). Not where a tile now lies under the stage.
+        used_boxes = [
+            (tile_src[n][:, :2].min(0) + filler_plan[n], tile_src[n][:, :2].max(0) + filler_plan[n]) for n in placed
+        ] + [(tile_src[n][:, :2].min(0) + sh, tile_src[n][:, :2].max(0) + sh) for n, sh in filler_clones]
+        if rigid_keep:
+            for n in rigid_keep:
+                W_ = tile_src[n] @ pieces[bd_piece].R.T + pieces[bd_piece].t
+                used_boxes.append((W_[:, :2].min(0), W_[:, :2].max(0)))
+        kept_far = 0
+        rq_tree = cKDTree(rq[:, :2])
+        for n in tile_src:
+            if not (isinstance(filler_plan.get(n), str) and filler_plan[n] == "hide") or not cfg.filler_keep_far_m:
+                continue
+            lo_, hi_ = tile_src[n][:, :2].min(0), tile_src[n][:, :2].max(0)
+            if any((lo_ < b_hi).all() and (hi_ > b_lo).all() for b_lo, b_hi in used_boxes):
+                continue
+            d_q, _ = rq_tree.query(tile_src[n][::7, :2])
+            filler_plan[n] = "keep" if d_q.min() >= cfg.filler_keep_far_m else "blend"
+            kept_far += 1
         rep.checks.append(
             f"filler ground: {len(tile_src)} backdrop tiles of ~{size:.0f} m: {len(rigid_keep)} stay with "
             f"piece {bd_piece}, {min(len(free_t), len(cells))} laid out under the route, "
-            f"{max(0, len(free_t) - len(cells))} spare (hidden); {len(cells)} cells needed"
-            + (f"; {len(filler_clones)} more as clones" if filler_clones else "")
+            f"{max(0, len(free_t) - len(cells))} spare ({kept_far} stay as surrounding landscape, "
+            f"{sum(1 for v in filler_plan.values() if isinstance(v, str) and v == 'blend')} of them height-blended "
+            f"towards the stage; the rest hidden); "
+            f"{len(cells)} cells needed" + (f"; {len(filler_clones)} more as clones" if filler_clones else "")
         )
     elif cfg.filler:
         cfg.filler = False
@@ -1370,7 +1417,8 @@ def build_wp_stage(
 
     forest_nobox = [0]
     giant_split: list = []  # giant meshes carrying the route: (package path, component, mesh path)
-    route_tree_new = cKDTree(resample(new_cl, 10.0)[:, :2])  # scenery near the new road
+    route_pts_new = resample(new_cl, 10.0)
+    route_tree_new = cKDTree(route_pts_new[:, :2])  # scenery near the new road
     route_z_max = float(new_cl[:, 2].max())
     scenery_log: list = []  # giant scenery left in place or parked (report)
     PARK_M = 5000.0  # copies: actors no piece of their layer wants go this far underground
@@ -1433,9 +1481,9 @@ def build_wp_stage(
                 if layer == 0:
                     rep.moved["tape poles hidden (with their tapes)"] += 1
                 continue
-            if layer and (c.export in giant or bd_re.match(own_) or c.rule.L == 26 or "PlayerStart" in own_):
+            if layer and (c.export in giant or bd_key(own_) or c.rule.L == 26 or "PlayerStart" in own_):
                 continue  # exists once (layer 0); parked below
-            if c.export in giant and not (bd_re.match(own_) or tile_re.match(own_)):  # tiles: own handling
+            if c.export in giant and not (bd_key(own_) or tile_re.match(own_)):  # tiles: own handling
                 # scenery stays, unless the route runs over it (e.g. the ground
                 # of a start/finish area): then it moves like any prop
                 P_ = _mesh_lod0_m(fs, giant[c.export])
@@ -1460,7 +1508,13 @@ def build_wp_stage(
                     ):
                         d_r, _ = route_tree_new.query(Wg[:, :2])
                         nm_ = giant[c.export].rsplit("/", 1)[-1]
-                        if Wg[:, 2].min() > route_z_max - 10.0 or d_r.min() < 500.0:
+                        # its lowest edge against the route nearest to that edge
+                        # (Elatia: a mountain 1.8 km away whose bottom is below the
+                        # route's highest point but 150 m above the road near it)
+                        low = Wg[Wg[:, 2] <= Wg[:, 2].min() + 20.0]
+                        _, i_low = route_tree_new.query(low[:, :2].mean(0))
+                        z_near = float(route_pts_new[i_low, 2])
+                        if Wg[:, 2].min() > route_z_max - 10.0 or Wg[:, 2].min() > z_near + 40.0 or d_r.min() < 500.0:
                             put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
                             rep.moved["giant scenery parked (would float or cut through)"] += 1
                             scenery_log.append(f"{nm_} parked (bottom {Wg[:, 2].min():.0f} m, {d_r.min():.0f} m away)")
@@ -1479,7 +1533,7 @@ def build_wp_stage(
                     put(c, c.loc / 100 - np.array([0, 0, PARK_M]), rot_)
                     continue
                 rep.checks.append(f"giant mesh {giant[c.export].rsplit('/', 1)[-1]} carries the route: moved")
-            if c.export in long_ and not (bd_re.match(own_) or tile_re.match(own_)):
+            if c.export in long_ and not (bd_key(own_) or tile_re.match(own_)):
                 giant_split.append((path, c, long_[c.export]))
                 put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
                 continue
@@ -1511,9 +1565,9 @@ def build_wp_stage(
                     loc, rot = rigid_raw(tile_pieces[(layer, key)], p_m, c.rot)
                     put(c, loc, rot, "track tile")
                 continue
-            if bd_re.match(owner):
-                bd_pivot[owner] = c.loc.copy()
-                plan = filler_plan.get(owner) if cfg.filler else None
+            if bd_key(owner):
+                bd_pivot[bd_key(owner)] = c.loc.copy()
+                plan = filler_plan.get(bd_key(owner)) if cfg.filler else None
                 if isinstance(plan, np.ndarray):
                     loc = p_m + np.r_[plan, 0.0]
                     put(c, loc, c.rot if c.rot is not None else np.zeros(3), "filler ground")
@@ -2021,6 +2075,20 @@ def build_wp_stage(
             mpk = Package(fs.read(p))
             mi = mesh_export_index(mpk)
             plan = filler_plan.get(name)
+            if isinstance(plan, str) and plan == "keep":  # far spare tile: original landscape, unchanged
+                continue
+            if isinstance(plan, str) and plan == "blend":  # nearer spare tile: towards the stage height
+
+                def to_h_b(P, pv=pivot):
+                    src = (P + pv) / 100
+                    d_, _ = rq_tree.query(src[:, :2])
+                    w_ = np.clip((d_ - 300.0) / max(cfg.filler_keep_far_m - 300.0, 1.0), 0.0, 1.0)
+                    w_ = w_ * w_ * (3 - 2 * w_)  # smooth start and end
+                    return (1.0 - w_) * (filler_h(src[:, :2]) * 100 - pv[2] - P[:, 2])
+
+                nb, _ = displace_payload(mpk.export_bytes(mpk.exports[mi]), to_h_b)
+                new_pkgs[p] = rewrite_package(mpk, {mi: nb})
+                continue
             if isinstance(plan, str):  # spare tile
                 nb, _ = clip_mesh_payload(mpk.export_bytes(mpk.exports[mi]), lambda c: np.zeros(len(c), bool))
                 new_pkgs[p] = rewrite_package(mpk, {mi: nb})
@@ -2102,7 +2170,7 @@ def build_wp_stage(
                         filler_tris3.append(Wn[tri_])
             md = new_pkgs.get(ws.main) or fs.read(ws.main)
             for name, items in by_tile.items():
-                act_i = next(i for i, e in enumerate(main0.exports) if e.name == name)
+                act_i = next(i for i, e in enumerate(main0.exports) if e.name == bd_actor.get(name, name))
                 comp_i = next(
                     i
                     for i, e in enumerate(main0.exports)
