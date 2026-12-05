@@ -291,6 +291,8 @@ T_TEXTURES = DB + "TrackSelection/DT_TracksTextures.uasset"  # row name -> menu 
 # otherwise hide our stages from the menu.
 TABLES_PAK = "pakchunk99-Tables_Stagegen_9999_P"
 OLD_TABLES_PAKS = ("pakchunk99-Tables_Stagegen_9_P",)  # earlier names: removed on rewrite
+# next to TABLES_PAK: the other mods' table containers it was built from (see tables_stale)
+TABLE_SOURCES = ".sources.json"
 STAGE_META = ".stagegen.json"  # next to an own-level container: {level, name, display, ...}
 
 
@@ -510,9 +512,52 @@ def _add_stage(
     return notes
 
 
+def table_sources(paks_dir: str) -> list[list]:
+    """The other mods in ~mods that replace menu tables, as [container, bytes, mtime]: what our
+    tables container merges (in load order). It holds a copy of their rows, so it must be
+    rewritten when one of them is added, updated or removed."""
+    import os
+    from ..extract.iostore import Container, mod_containers
+
+    want = (T_LEVELS, T_TRACKS, T_VARIANTS, T_LOCATIONS, T_TEXTURES)
+    out = []
+    for p in mod_containers(paks_dir):
+        try:
+            if not any(t in Container(p).files for t in want):
+                continue
+        except (OSError, ValueError):
+            continue
+        files = [f for f in (p, p[:-5] + ".ucas") if os.path.exists(f)]
+        out.append(
+            [
+                os.path.basename(p),
+                sum(os.path.getsize(f) for f in files),
+                max(int(os.path.getmtime(f)) for f in files),
+            ]
+        )
+    return out
+
+
+def tables_stale(paks_dir: str) -> bool:
+    """Whether our menu tables (if installed) were built from other mods' tables that have
+    changed since (or by an earlier version that didn't record them)."""
+    import json
+    import os
+
+    base = os.path.join(paks_dir, "~mods", TABLES_PAK)
+    if not os.path.exists(base + ".utoc"):
+        return False
+    try:
+        with open(base + TABLE_SOURCES, encoding="utf-8") as f:
+            return json.load(f) != table_sources(paks_dir)
+    except (OSError, ValueError):
+        return True
+
+
 def write_tables_container(paks_dir: str) -> list[str]:
     """(Re)write the shared menu-table container in ~mods from every
-    installed own-level stage (its STAGE_META file); removed if none."""
+    installed own-level stage (its STAGE_META file); removed if none.
+    Records the other mods' tables it merged (TABLE_SOURCES)."""
     import glob
     import json
     import os
@@ -524,7 +569,7 @@ def write_tables_container(paks_dir: str) -> list[str]:
     mods = os.path.join(paks_dir, "~mods")
     base = os.path.join(mods, TABLES_PAK)
     for name in (TABLES_PAK, *OLD_TABLES_PAKS):
-        for ext in (".utoc", ".ucas", ".pak"):
+        for ext in (".utoc", ".ucas", ".pak", TABLE_SOURCES):
             if os.path.exists(os.path.join(mods, name + ext)):
                 os.remove(os.path.join(mods, name + ext))
     stages = []
@@ -552,4 +597,6 @@ def write_tables_container(paks_dir: str) -> list[str]:
     chunks.append(ChunkIn(container_header_chunk_id(cid), CH.build(CH.ContainerHeader(cid, entries))))
     with open(os.path.join(os.path.dirname(__file__), "empty_mod.pak"), "rb") as f:
         write_container(base, cid, chunks, f.read())
+    with open(base + TABLE_SOURCES, "w", encoding="utf-8") as f:
+        json.dump(table_sources(paks_dir), f)
     return notes

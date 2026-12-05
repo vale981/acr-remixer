@@ -1120,6 +1120,7 @@ enum JobKind {
     Build,
     ListPieces,
     Uninstall,
+    Tables,
 }
 
 struct Job {
@@ -1198,7 +1199,33 @@ impl App {
         };
         app.preview = load_preview(&app.out_for(app.prefs.seed)).ok(); // reopen the last stage
         app.refresh_install_state();
+        if !app.installed.is_empty() {
+            app.check_tables();
+        }
         app
+    }
+
+    /// Our menu tables carry a copy of other mods' menu rows: have the backend
+    /// rewrite them if those mods changed since (it does nothing otherwise).
+    fn check_tables(&mut self) {
+        let p = self.prefs.clone();
+        let paks = PathBuf::from(&p.acr_dir)
+            .join(r"acr\Content\Paks")
+            .display()
+            .to_string();
+        if let Ok((prog, mut full, cwd)) = backend_cmd(&p) {
+            full.extend(["tables".to_string(), "--paks".into(), paks]);
+            let (tx, rx) = channel();
+            self.job = Some(Job {
+                rx,
+                remaining: vec![],
+                total: 1,
+                progress: 0.5,
+                phase: "checking the menu tables".into(),
+                kind: JobKind::Tables,
+            });
+            spawn_build(prog, cwd, full, None, tx);
+        }
     }
 
     fn out_for(&self, seed: u32) -> PathBuf {
@@ -1635,6 +1662,13 @@ impl App {
                         self.log.push_str("uninstall failed (see above)\n");
                     }
                     self.sync_firewall();
+                }
+                JobKind::Tables => {
+                    self.job = None;
+                    if !ok {
+                        self.log
+                            .push_str("menu tables could not be checked (see above)\n");
+                    }
                 }
             }
         }

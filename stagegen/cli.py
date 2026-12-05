@@ -677,6 +677,26 @@ def _refresh_tables(a) -> int:
     return 0
 
 
+def _tables(a) -> int:
+    """Our menu tables hold a copy of other mods' menu rows: rewrite them when those mods
+    changed (added, updated, removed), so we never show another mod's stale state."""
+    import subprocess
+
+    from .build.tables import tables_stale
+    from .extract.real import DEFAULT_PAKS
+
+    paks = os.path.normpath(a.paks or DEFAULT_PAKS)
+    if not (a.force or tables_stale(paks)):
+        print("menu tables: up to date")
+        return 0
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq acr.exe"], capture_output=True, text=True).stdout
+    if "acr.exe" in out.lower():  # it holds the container open; never close the game for this
+        print("menu tables: other mods changed, but ACR is running: they are rewritten next time")
+        return 0
+    print("menu tables: other mods' menu tables changed, rewriting ours")
+    return _refresh_tables(a)
+
+
 def installed_stages(paks: str | None) -> list[str]:
     """Container names of installed generated stages (without the menu tables)."""
     import glob
@@ -813,6 +833,11 @@ def main(argv=None):
     uni.add_argument("--stage", help="level name of one installed stage, e.g. SG1L4500HafrenSouth")
     lsi = sub.add_parser("installed", help="list installed generated stages")
     lsi.add_argument("--paks")
+    tbl = sub.add_parser(
+        "tables", help="rewrite the menu tables if other mods' menu tables changed since (the GUI does this at start)"
+    )
+    tbl.add_argument("--paks")
+    tbl.add_argument("--force", action="store_true", help="rewrite them in any case")
     chk = sub.add_parser(
         "check", help="offline drive check of a built stage: holes, steps and surface under the wheels (no game needed)"
     )
@@ -830,6 +855,8 @@ def main(argv=None):
     if a.cmd == "uninstall":
         _stop_game()
         return _uninstall(a)
+    if a.cmd == "tables":
+        return _tables(a)
     if a.cmd == "installed":
         import json
 
