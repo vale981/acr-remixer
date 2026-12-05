@@ -109,6 +109,25 @@ remixer instead of on a fully cooked level:
 - **Foliage:** the host's trees and shrubs placed by rules (instances, as
   the remixer already moves them).
 
+**Pieces keyed by pacenote** (user's idea): a synthetic piece is
+`pacenote x arc length x elevation change x variant`, e.g. `L4`, 80 m,
++6 m, seed 17: direction and severity (later modifiers: tightens, opens,
+long, over crest), arc length and elevation change in classes, the variant a
+seed for everything random inside the class (exact radius, camber, width,
+edges). Pieces are generated from key + seed, nothing is pre-built.
+
+- Fixed boundaries make every join exact: straight ends (each corner carries
+  its clothoid entry and exit), the same cross-section and grade at the ends.
+- Terrain and foliage are not part of a piece: generated for the whole stage
+  after chaining, from noise over world positions, so they are seamless too.
+- Real stages as inspiration: their pacenote sequences (which corner follows
+  which, lengths, grades) give a Markov chain that generates stages driving
+  like Wales or Monte Carlo.
+- Pacenotes are exact by construction (still checked against the geometry);
+  the layout search (no self-crossing, bounds, length) works as in the
+  remixer; share codes are a list of keys and seeds; later the GUI can build
+  a stage written as pacenotes.
+
 First step: a "synthetic piece": a host stage with all tiles hidden, one
 template mesh with the generated road and generated collision, driven with
 the existing route, pacenote and tour tools.
