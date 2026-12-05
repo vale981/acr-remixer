@@ -102,6 +102,9 @@ class WPConfig:
     # its lake and mountains, but Elatia shows tile edges hanging in the sky;
     # 0: hide them all
     filler_keep_far_m: float = 0.0
+    # experimental (synthetic stages, first step): road and terrain collision
+    # generated along the new route instead of the level's track tiles
+    synthetic_ground: bool = False
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -2434,7 +2437,65 @@ def build_wp_stage(
         None,
     )
     n_sp = 0
+    if cfg.synthetic_ground:
+        # synthetic ground (first step of synthetic stages): the route's road and
+        # terrain are generated along the new route; the level's track tiles and
+        # backdrop give no collision, only their material and source fields
+        from .synth import road_strip
+
+        from .drivecheck import material_names
+
+        # one physical material per collision mesh: the host's most used road
+        # surface and ground among its track tiles (by triangles)
+        track_ms = [m for s_, m in src_meshes if s_ == 0 and re.search(rb"Track\d{4}", m.soft_sub) and len(m.indices)]
+        pm_name = material_names(bpk, [m.material_ref for m in track_ms])
+        use = collections.Counter()
+        for m in track_ms:
+            use[m.material_ref] += len(m.indices) // 3
+
+        def pick(words):
+            refs = [r for r, _ in use.most_common() if re.search(words, pm_name.get(r, ""), re.I)]
+            return next((m for m in track_ms if refs and m.material_ref == refs[0]), None)
+
+        road_m = pick(r"Gravel|Tarmac|Asphalt|Snow|Ice")
+        terr_m = pick(r"Grass|Dirt|Soil|Mud|Forest|Sand|Earth") or road_m
+        rep.checks.append(
+            "synthetic ground: road surface "
+            + (pm_name.get(road_m.material_ref, "?") if road_m else "none found")
+            + ", ground "
+            + (pm_name.get(terr_m.material_ref, "?") if terr_m else "none found")
+        )
+        strip = road_strip(new_cl, half_road=float(np.median(layout.widths)) / 2, seed=0)
+        for ref, V, T in ((road_m, strip.road_v, strip.road_t), (terr_m, strip.terrain_v, strip.terrain_t)):
+            if ref is None:
+                continue
+            A = V[T]
+            up = (A[:, 1, 0] - A[:, 0, 0]) * (A[:, 2, 1] - A[:, 0, 1]) - (A[:, 1, 1] - A[:, 0, 1]) * (
+                A[:, 2, 0] - A[:, 0, 0]
+            ) > 0
+            T = T[up]  # folded triangles (tight corners) left out
+            # baked collision winding: as the level's own meshes (engine frame:
+            # y/z swapped, which mirrors, so the order is reversed)
+            out_meshes.append(
+                W.MeshOut(
+                    V[:, [0, 2, 1]],
+                    T[:, [0, 2, 1]].ravel().astype(np.uint32),
+                    ref.material_ref,
+                    ref.soft_pkg,
+                    ref.soft_asset,
+                    ref.soft_sub,
+                    ref.extra,
+                    ref.group,
+                )
+            )
+            rep.baked_tris += len(T)
+        rep.checks.append(
+            f"synthetic ground: road {len(strip.road_t)} and terrain {len(strip.terrain_t)} triangles along the route "
+            f"(the level's track tiles and backdrop give no collision)"
+        )
     for m_src, m in src_meshes:
+        if cfg.synthetic_ground and re.search(rb"Track\d{4}|Terrain\d{4}", m.soft_sub):
+            continue
         # mixing: another level's meshes only for its own layers (no origin
         # quad, service park or backdrop: those exist once, the host's)
         my_layers = [lay for lay in range(n_layers) if lsrc(lay) == m_src]

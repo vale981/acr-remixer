@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 hiro98 (vale981) and the ACR Remixer contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Generated ground along a route (synthetic stages, first step)."""
+
+import numpy as np
+
+from stagegen.build.synth import road_strip
+
+
+def flipped(V, T):
+    A = V[T]
+    cr = (A[:, 1, 0] - A[:, 0, 0]) * (A[:, 2, 1] - A[:, 0, 1]) - (A[:, 1, 1] - A[:, 0, 1]) * (A[:, 2, 0] - A[:, 0, 0])
+    return int((cr <= 0).sum())
+
+
+def s_curves():
+    s = np.linspace(0, 600, 301)
+    return np.c_[s, 25 * np.sin(s / 40), 100 + 5 * np.sin(s / 90)]
+
+
+def test_no_folds_on_smooth_corners():
+    st = road_strip(s_curves())
+    assert flipped(st.road_v, st.road_t) == 0
+    assert flipped(st.terrain_v, st.terrain_t) == 0
+
+
+def test_road_follows_the_route_and_has_its_width():
+    cl = s_curves()
+    st = road_strip(cl, half_road=3.5, extend=0)
+    # every road vertex within the half width of the centreline, at its height (crown 2 %)
+    from scipy.spatial import cKDTree
+
+    d, i = cKDTree(cl[:, :2]).query(st.road_v[:, :2])
+    assert d.max() < 3.5 + 0.3
+    assert np.abs(st.road_v[:, 2] - cl[i, 2]).max() < 0.15
+
+
+def test_strip_runs_past_both_ends():
+    cl = s_curves()
+    st = road_strip(cl, extend=40.0)
+    x = st.road_v[:, 0]
+    assert x.min() < cl[0, 0] - 35 and x.max() > cl[-1, 0] + 30
+
+
+def test_tight_corner_does_not_fold_the_road():
+    th = np.linspace(0, np.pi, 80)
+    hair = np.c_[15 * np.cos(th), 15 * np.sin(th), np.zeros(80)]  # R = 15 m
+    lead = np.c_[np.full(40, 15.0), np.linspace(-60, 0, 40), np.zeros(40)]
+    out = np.c_[np.full(40, -15.0), np.linspace(0, -60, 40), np.zeros(40)]
+    cl = np.vstack([lead[:-1], hair, out[1:]])
+    st = road_strip(cl)
+    assert flipped(st.road_v, st.road_t) == 0
