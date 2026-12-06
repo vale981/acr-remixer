@@ -105,6 +105,9 @@ class WPConfig:
     # experimental (synthetic stages, first step): road and terrain collision
     # generated along the new route instead of the level's track tiles
     synthetic_ground: bool = False
+    # the generated stretch of the route (start, end in m; --synthetic-middle):
+    # trees that fit no piece are planted along it
+    synthetic_range: tuple = ()
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1392,8 +1395,10 @@ def build_wp_stage(
     cov_props: list = []  # big props moved: (mesh path, new loc m, rot deg, scale), for the coverage check
     cov_tree_on = [False]  # set per component: is it the forest (PCG trees)?
 
-    def place_trees(W, source_yaw, layer=0):
-        """Move foliage and compute its orientation from its actual forward axis."""
+    def place_trees(W, source_yaw, layer=0, plant=False):
+        """Move foliage and compute its orientation from its actual forward axis.
+        plant: real forest trees that fit no piece go to a generated stretch's
+        free spots (not distant stand-ins, grass or stamps)."""
         k, d, s, _ = assign(W, layer=layer)
         keep = (k >= 0) & lat_ok(s, d, cfg.terrain_clip)
         NW = W.copy()
@@ -1411,6 +1416,15 @@ def build_wp_stage(
             if int(kk) in surf:  # only where the piece's terrain is
                 dd, _ = surf[int(kk)][0].query(NW[m_, :2], distance_upper_bound=15.0)
                 keep[np.flatnonzero(m_)] &= np.isfinite(dd)
+        if plant and layer == 0 and synth_slots["P"] is not None and (~keep).any():
+            # a generated stretch: trees that fit no piece go to its free slots
+            i0 = synth_slots["next"]
+            idx = np.flatnonzero(~keep)[: max(len(synth_slots["P"]) - i0, 0)]
+            if len(idx):
+                NW[idx] = synth_slots["P"][i0 : i0 + len(idx)]
+                yaw[idx] = synth_slots["yaw"][i0 : i0 + len(idx)]
+                keep[idx] = True
+                synth_slots["next"] = i0 + len(idx)
         if keep.any():  # park hidden ones among the kept (tight bounds)
             if cov_tree_on[0]:
                 cov_trees.append(NW[keep].copy())  # for the coverage check (floating trees)
@@ -1429,6 +1443,31 @@ def build_wp_stage(
     synth_fill: dict = {}  # tile key -> (road mesh path, terrain mesh path, (r0, r1) rows of LOD0)
     synth_ground: dict = {}  # tile key -> (road mesh path, terrain mesh path, ground grid tile)
     synth_H = None  # the surrounding ground's height field
+    synth_slots = {"P": None, "yaw": None, "next": 0}  # tree positions along a generated stretch
+    if cfg.synthetic_ground and cfg.synthetic_range:
+        from scipy.interpolate import LinearNDInterpolator
+        from scipy.stats import qmc
+
+        from .synth import ground_field, road_strip
+
+        a_s, b_s = cfg.synthetic_range
+        H0 = ground_field(new_cl)
+        st0 = road_strip(new_cl, half_road=np.asarray(layout.widths) / 2, reach=150.0, ground=H0)
+        cl_s = arclength(new_cl)
+        mid_ = new_cl[(cl_s >= a_s) & (cl_s <= b_s)]
+        lo_, hi_ = mid_[:, :2].min(0) - 70.0, mid_[:, :2].max(0) + 70.0
+        rng_ = np.random.default_rng(int(cfg.synthetic_range[1]) % 9973)
+        Q = qmc.PoissonDisk(2, radius=6.0 / float(max(hi_ - lo_)), seed=rng_).fill_space()
+        Q = lo_ + Q * float(max(hi_ - lo_))
+        d_all, _ = cKDTree(resample(new_cl, 2.0)[:, :2]).query(Q)
+        d_mid, _ = cKDTree(mid_[:, :2]).query(Q)
+        ok_ = (d_all >= 7.0) & (d_mid <= 60.0) & (d_mid <= d_all + 1.0)
+        ok_ &= rng_.random(len(Q)) < np.clip((d_all - 7.0) / 25.0, 0.15, 1.0)  # sparser near the road
+        Q = Q[ok_]
+        zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
+        zf = np.where(np.isfinite(zf), zf, H0(Q))
+        synth_slots = {"P": np.c_[Q, zf - 0.1], "yaw": rng_.uniform(-np.pi, np.pi, len(Q)), "next": 0}
+        rep.checks.append(f"synthetic ground: {len(Q)} tree spots along the generated stretch")
     if cfg.synthetic_ground:
         from .mesh_fill import capacity
         from .synth import cut_plan, ground_tiles, road_strip
@@ -1731,7 +1770,9 @@ def build_wp_stage(
                     nb, st = move_hism(
                         pk.export_bytes(e),
                         root,
-                        lambda W, source_yaw, layer=layer: place_trees(W, source_yaw, layer),
+                        lambda W, source_yaw, layer=layer, own_name=own_name: place_trees(
+                            W, source_yaw, layer, plant=own_name.startswith(PCG_FOREST)
+                        ),
                     )
                 except Exception as ex_:  # layout not understood: hide instead
                     nb, _ = hide_instances(pk.export_bytes(e))
