@@ -148,7 +148,22 @@ are adjusted to resolve it, keeping the sequence, and the tool says so when
 it can't; the built stage's pacenotes are regenerated and compared with the
 request; road width, verges and foliage follow the host location.
 
-First step: a "synthetic piece": a host stage with all tiles hidden, one
+**Progress (2026-12-06), `--cfg synthetic_ground=true`** (experimental):
+the route still comes from a normal remixer layout, but everything the car
+drives on and sees near the road is generated (`stagegen/build/synth.py`,
+`mesh_fill.py`): a road cross-section and terrain strip along the route
+(150 m, blending into the surrounding ground, kept to its own stretch where
+the route comes back near itself), 2 km ground tiles around it, all filled
+into the host's track tiles as templates (every LOD), with matching baked
+collision. Drive check: no holes, no steps, gravel all the way. Learned: the
+backdrop must stay (it writes the runtime virtual texture with the ground
+colours the road and terrain materials read). Open: the terrain material's
+masks (its layers show in odd patterns), foliage of our own, and above all
+**free centrelines** (a generated middle between the host's start and finish
+pieces: the build's pieces are cut stretches of real tiles, so a generated
+piece needs its own path through actor and foliage assignment).
+
+First step (done as above): a "synthetic piece": a host stage with all tiles hidden, one
 template mesh with the generated road and generated collision, driven with
 the existing route, pacenote and tour tools.
 
