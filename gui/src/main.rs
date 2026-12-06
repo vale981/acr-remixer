@@ -2020,9 +2020,12 @@ impl eframe::App for App {
                                  and Length.",
                             );
                         });
-                        ui.add(egui::Slider::new(&mut p.gen_slow, 0.0..=100.0).text("slow corners (1-2)"));
-                        ui.add(egui::Slider::new(&mut p.gen_medium, 0.0..=100.0).text("medium corners (3-4)"));
-                        ui.add(egui::Slider::new(&mut p.gen_fast, 0.0..=100.0).text("fast corners (5-6)"));
+                        // the corner mix only applies without pacenotes
+                        ui.add_enabled_ui(p.gen_notes.trim().is_empty(), |ui| {
+                            ui.add(egui::Slider::new(&mut p.gen_slow, 0.0..=100.0).text("slow corners (1-2)"));
+                            ui.add(egui::Slider::new(&mut p.gen_medium, 0.0..=100.0).text("medium corners (3-4)"));
+                            ui.add(egui::Slider::new(&mut p.gen_fast, 0.0..=100.0).text("fast corners (5-6)"));
+                        });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
                         }
@@ -2079,7 +2082,7 @@ impl eframe::App for App {
                     ui.add(egui::DragValue::new(&mut p.batch).range(1..=50))
                         .on_hover_text("Build this many stages (seed, seed+1, ...)");
                 });
-                ui.add_enabled_ui(!p.use_sequence, |ui| {
+                ui.add_enabled_ui(!p.use_sequence && !p.generated, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Repeats");
                         ui.add(egui::DragValue::new(&mut p.max_uses).range(1..=5))
@@ -2108,6 +2111,9 @@ impl eframe::App for App {
                 egui::CollapsingHeader::new("Sequence (choose the pieces yourself)")
                     .default_open(p.use_sequence)
                     .show(ui, |ui| {
+                        if p.generated {
+                            ui.small("Not used with a generated road.");
+                        }
                         ui.checkbox(&mut p.use_sequence, "Build this sequence instead of a seed")
                             .on_hover_text("e.g. 0-1 7-11 7-11r 7-11 18-19 to practise piece 7-11 three times. \
                                             Numbers are tile crossings (see 'List pieces'), r = backwards; \
