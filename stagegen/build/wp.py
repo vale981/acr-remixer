@@ -238,6 +238,12 @@ BEND_LAT_M = 22.5
 # synthetic stages: the strip's terrain has run into the surrounding ground
 # (and its hillsides) by this far from the route
 SYNTH_BLEND_TO_M = 70.0
+# synthetic stages: the templates' terrain materials' mask tile size (their
+# own, e.g. 350 m, repeated the host's road across the generated ground).
+# Huge, the ground shows one corner of each mask; negative, the opposite
+# corner, which on Hafren South was grass on every template (positive: some
+# showed a brown, dotted soil layer)
+SYNTH_MASK_TILE_M = -1.0e6
 FOLIAGE_OWNERS = (*PCG_FOREST, "PCGGrassContainer", "InstancedFoliageActor", "PCGStamp")
 # instanced trees in the main level whose root is the world origin (stored as
 # default, so it isn't decoded): their instance positions are world positions
@@ -2792,6 +2798,53 @@ def build_wp_stage(
                     nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), [geoms[0], None, None])
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
                 n_filled += 1
+        # The terrain materials place their blend masks (grass, gravel, mud,
+        # ...) by position, one mask per tile of TileSize(meters): on the
+        # templates (at the origin) the mask of one host tile repeated every
+        # tile size across the generated ground, its stretch of road as
+        # gravel roads everywhere. With a huge tile size the generated
+        # ground shows one spot of the mask (its grass) all over. The real
+        # meshes still shown (bent tiles) keep their materials.
+        from .matinst import set_scalar
+
+        def terrain_mis(p_):
+            out_ = []
+            for imp in Package(fs.read(p_)).imported_package_names():
+                imp = str(imp)
+                if "/TerrainMaterialInstances/" in imp and imp.startswith("/Game/"):
+                    out_.append("acr/Content/" + imp[len("/Game/") :] + ".uasset")
+            return out_
+
+        keep_mis = set()
+        for key_ in synth_bend.get("keys", ()):
+            _k, (ty_, tx_) = split_tile_key(key_)
+            stem_ = f"/{srcs[0].stage.name}/GeneratedSplits/SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_"
+            for x in fs.index:
+                if stem_ in x and x.endswith(".uasset"):
+                    keep_mis.update(terrain_mis(x))
+        n_mi, mi_old = 0, set()
+        for _k, (_r, terr_p, _x) in list(synth_fill.items()) + list(synth_ground.items()):
+            for mp in terrain_mis(terr_p):
+                if mp in keep_mis or mp in new_pkgs or mp not in fs.index:
+                    continue
+                mipk = Package(fs.read(mp))
+                try:
+                    eb, old_, _n = set_scalar(
+                        mipk.export_bytes(mipk.exports[0]),
+                        [str(n) for n in mipk.names],
+                        "TileSize(meters)",
+                        SYNTH_MASK_TILE_M,
+                    )
+                except KeyError:
+                    continue
+                new_pkgs[mp] = rewrite_package(mipk, {0: eb})
+                n_mi += 1
+                mi_old.add(round(old_, 1))
+        rep.checks.append(
+            f"synthetic ground: {n_mi} template terrain materials show one spot of their mask (tile size "
+            f"{'/'.join(f'{v:g}' for v in sorted(mi_old)) or '-'} m -> {SYNTH_MASK_TILE_M:g} m; "
+            f"{len(keep_mis)} of the bent tiles kept)"
+        )
         rep.checks.append(
             f"synthetic ground: {n_filled} template meshes filled with the generated road, terrain and "
             f"surrounding ground"

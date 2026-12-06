@@ -193,8 +193,17 @@ were only visual.
 
 **Ground texture: fake gravel roads** (user's request: "maybe the ground
 texture could be generated as well (otherwise there are weird fake gravel
-roads everywhere)"). Not solved yet. Ruled out with builds and camera
-tours (no visible change): the generated strip's UVs (constant UV), the
+roads everywhere)"). **Mostly solved:** the terrain materials
+(`MI_Terrain9MatBlend10xx`) place their masks by position, one mask per
+`TileSize(meters)` (350 m on Hafren South); on the templates at the
+origin the host tile's mask, its road included, repeated every 350 m.
+The templates' materials now get a huge negative tile size (one grassy
+corner of the mask all over; `stagegen/build/matinst.py`). Left: a few
+darker, slightly dotted patches where a template's corner is another
+layer; snow materials (Vargasen) have no such parameter. The Vargasen
+1000 m triangle pattern is gone in the builds since the real
+cross-section. Before that, ruled out with builds and camera tours (no
+visible change): the generated strip's UVs (constant UV), the
 backdrop's UV0 (a planar mapping onto one 4096 m mask over the level),
 the bent road meshes' lateral extent (cut at the road's edge), lifting
 the strip over the host's gravel areas (the collision shows grass at the
