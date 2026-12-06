@@ -108,6 +108,8 @@ class WPConfig:
     # the generated stretch of the route (start, end in m; --synthetic-middle):
     # trees that fit no piece are planted along it
     synthetic_range: tuple = ()
+    # synthetic ground: the 2 km grid tiles of surrounding ground (off: only the road's strip)
+    synthetic_surroundings: bool = True
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1535,7 +1537,7 @@ def build_wp_stage(
             for c_ in cands
             if c_[0] not in synth_fill and c_[3][1][0][0] >= 70 * 70 and c_[3][1][0][1] >= 2 * 69 * 69
         ]
-        for c_, i_ in zip(free_, order_):
+        for c_, i_ in zip(free_ if cfg.synthetic_surroundings else [], order_):
             synth_ground[c_[0]] = (c_[1], c_[2], i_)
         rep.checks.append(
             f"synthetic ground: visible mesh in {len(synth_fill)} of the host's track tiles "
@@ -2201,7 +2203,9 @@ def build_wp_stage(
             from .synth import ground_field
 
             synth_field_ = ground_field(new_cl)
-            filler_h = lambda xy: synth_field_(xy) - cfg.filler_below  # noqa: E731
+            # well below (it only writes the colours): 1.5 m down, its coarse
+            # faces came up through the strip in places
+            filler_h = lambda xy: synth_field_(xy) - 4.0  # noqa: E731
         # the filler is coarse (triangles up to ~100 m): a triangle can span a
         # dip with its corners on both slopes and its face above the road
         # between them (seen as a smooth green hill over the road): such
@@ -2578,12 +2582,8 @@ def build_wp_stage(
 
         from .synth import ground_field, ground_tiles
 
-        # the stage terrain's height around the route (the filler's field), or
-        # generated hills without a filler
-        if filler_h is not None:
-            synth_H = lambda xy: filler_h(xy) + cfg.filler_below  # noqa: E731
-        else:
-            synth_H = ground_field(new_cl)
+        # the generated ground field (the hidden filler lies 4 m below it)
+        synth_H = ground_field(new_cl)
         half_ = np.asarray(layout.widths, np.float64) / 2  # per point: variable width
         synth_strips = [
             road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, ground=synth_H) for k_ in range(3)

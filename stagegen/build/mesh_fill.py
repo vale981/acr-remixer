@@ -42,6 +42,7 @@ class VertexLayout:
     uv_off: int
     uv_elem: int  # 4 (half2) or 8 (float2) bytes per UV
     num_tex: int
+    color_off: int = -1  # vertex colours (4 bytes each), -1: none
 
 
 def vertex_layout(b: bytes, pos_off: int, n: int) -> VertexLayout | None:
@@ -56,7 +57,15 @@ def vertex_layout(b: bytes, pos_off: int, n: int) -> VertexLayout | None:
         ue, uc = struct.unpack_from("<iI", b, j)
         if ue not in (4, 8) or uc != n * num_tex:
             return None
-        return VertexLayout(tan_off, te, j + 8, ue, num_tex)
+        lay = VertexLayout(tan_off, te, j + 8, ue, num_tex)
+        # colours: strip flags, (stride, count), then the bulk array (4 bytes each)
+        k = j + 8 + ue * uc + 2
+        _, cn = struct.unpack_from("<II", b, k)
+        if cn == n:
+            ce, cc = struct.unpack_from("<iI", b, k + 8)
+            if ce == 4 and cc == n:
+                lay.color_off = k + 16
+        return lay
     except struct.error:
         return None
 
@@ -118,6 +127,13 @@ def fill_payload(b: bytes, geoms: list[LodGeom | None]) -> bytes:
         uv_all = np.repeat(UV[:, None, :], lay.num_tex, axis=1)  # every channel: the same UVs
         dt = "<f2" if lay.uv_elem == 4 else "<f4"
         out[lay.uv_off : lay.uv_off + lay.uv_elem * n * lay.num_tex] = uv_all.astype(dt).tobytes()
+        if lay.color_off >= 0:
+            # every vertex the original's most common colour: left as they were,
+            # each vertex got some original vertex's colour (Sweden's snow
+            # material reads them: a pattern of triangles in the snow)
+            col = np.frombuffer(b, "<u4", n, lay.color_off)
+            vals, counts = np.unique(col, return_counts=True)
+            out[lay.color_off : lay.color_off + 4 * n] = np.full(n, vals[counts.argmax()], "<u4").tobytes()
         for off, cnt, w in lod.index_bufs:
             cap = cnt // (3 * w)
             if len(g.tris) > cap:

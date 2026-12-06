@@ -31,6 +31,8 @@ class Strip:
     terrain_row: np.ndarray | None = None
 
 
+TERRAIN_UV_M = 2048.0  # terrain and ground UVs: 0..1 over this many metres, like a game terrain tile
+
 # pacenote severity -> corner radius range (m): 1 slowest (plus hairpins), 6 fastest
 SEVERITY_RADIUS = {
     1: (14.0, 25.0),
@@ -212,7 +214,7 @@ def ground_tiles(
             d, _ = tree.query(XY)
             s = np.clip(1.0 - d / sink_m, 0.0, 1.0)
             Z = Z - 3.0 * s * s * (3 - 2 * s)
-            tiles.append((np.c_[XY, Z], T.copy(), XY / 20.0))
+            tiles.append((np.c_[XY, Z], T.copy(), XY / TERRAIN_UV_M))
     return tiles
 
 
@@ -432,7 +434,10 @@ def road_strip(
     row_road, row_terr = np.r_[rows[quads_road], rows[quads_road]], np.r_[rows[~quads_road], rows[~quads_road]]
     s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))]
     uv_road = np.c_[((L + half_road) / (2 * half_road)).reshape(-1), np.repeat(s / 7.0, cols)]
-    uv_terr = V[:, :2] / 20.0
+    # like the game's terrain tiles: UV 0..1 over 2048 m (their materials read
+    # blend masks by UV; at 1 per 20 m the masks repeated every 20 m and drew
+    # triangles and patches)
+    uv_terr = V[:, :2] / TERRAIN_UV_M
 
     def compact(T, uv):
         used, inv = np.unique(T, return_inverse=True)
