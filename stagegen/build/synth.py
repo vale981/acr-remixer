@@ -656,10 +656,36 @@ def road_strip(
         Z = (1 - w) * Z + w * G
     if section is not None:  # the real cross-section near the road
         D = np.asarray(section(s_rows, Lw), np.float64)
+        # smoothed along the road (~4 m), and faded out where readings are
+        # missing: switching between real and generated heights row by row
+        # built terraces beside the road, and rows 2 m apart sampled the
+        # real road's ruts into ripples
+        # Beside the road a median over ~25 m first: readings on the inside
+        # of the source road's tight corners land elsewhere in its terrain
+        # (dips of ~3 m, 15-100 m long, that are no real feature there), and
+        # smoothing grows with the distance (~10 m from the verge out)
+        from scipy.ndimage import median_filter
+
+        ok = np.isfinite(D)
+        far_c = np.abs(lat) > half_road + 2.0
+        if far_c.any() and ok.any():
+            Df = np.where(ok, D, np.nanmedian(D) if np.isfinite(D).any() else 0.0)
+            Df[:, far_c] = median_filter(Df[:, far_c], size=(max(int(round(25.0 / step)) | 1, 3), 1), mode="nearest")
+            D = np.where(ok, Df, np.nan)
+        den = np.empty_like(D)
+        Ds = np.empty_like(D)
+        for cols_, sig_m in ((~far_c, 4.0), (far_c, 10.0)):
+            if not cols_.any():
+                continue
+            sig = (max(sig_m / step, 0.5), 0.0)
+            den[:, cols_] = gaussian_filter(ok[:, cols_].astype(np.float64), sig, mode="nearest")
+            Ds[:, cols_] = gaussian_filter(np.where(ok, D, 0.0)[:, cols_], sig, mode="nearest") / np.maximum(
+                den[:, cols_], 1e-9
+            )
+        cover = np.clip((den - 0.5) / 0.4, 0.0, 1.0)
         w = np.clip((section_lat[1] - np.abs(Lw)) / max(section_lat[1] - section_lat[0], 1e-6), 0.0, 1.0)
-        w = w * w * (3 - 2 * w)
-        Zr = C[:, None, 2] + D
-        Z = np.where(np.isfinite(D), (1 - w) * Z + w * np.nan_to_num(Zr), Z)
+        w = w * w * (3 - 2 * w) * cover * cover * (3 - 2 * cover)
+        Z = (1 - w) * Z + w * (C[:, None, 2] + Ds)
     V = np.c_[P.reshape(-1, 2), Z.reshape(-1)]
     cols = len(lat)
     road_cols = np.flatnonzero(np.abs(lat) <= half_road + 1e-6)

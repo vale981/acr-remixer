@@ -1493,8 +1493,12 @@ def build_wp_stage(
                 synth_bend["keys"] = {tuple(k_) for k_ in grid.of(pts_[:, :2])}
                 # the host's collision along its route: road surface = the
                 # material under its route line
+                # (terrain tiles too: the track tiles reach only a few metres
+                # beyond the road, and missing readings built terraces)
                 trk_ = [
-                    m for s_, m in src_meshes if s_ == 0 and re.search(rb"Track\d{4}", m.soft_sub) and len(m.indices)
+                    m
+                    for s_, m in src_meshes
+                    if s_ == 0 and re.search(rb"Track\d{4}|Terrain\d{4}", m.soft_sub) and len(m.indices)
                 ]
                 rt_ = cKDTree(src.points[:, :2])
                 tris_, ref_ = [], []
@@ -2770,13 +2774,17 @@ def build_wp_stage(
                             T_all, rows_ = T_all[~off_], rows_[~off_]
                         V_, T_, uv_ = sub_mesh(st_.road_v, T_all, st_.road_uv, rows_, a_, b_)
                     else:
-                        T_all, rows_ = st_.terrain_t, st_.terrain_row
-                        if "range" in synth_bend:  # the bent real terrain shows near the road there
+                        V_all, rows_ = st_.terrain_v, st_.terrain_row
+                        if "range" in synth_bend:
+                            # the bent real terrain shows near the road there: the
+                            # strip's own sinks a little under it (cut out, it left
+                            # holes where the real terrain doesn't reach that far)
                             s_row = rows_ * stp - 40.0
-                            off_ = (s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1])
-                            off_ &= st_.terrain_lat <= BEND_LAT_M - 0.5
-                            T_all, rows_ = T_all[~off_], rows_[~off_]
-                        V_, T_, uv_ = sub_mesh(st_.terrain_v, T_all, st_.terrain_uv, rows_, a_, b_)
+                            under_ = (s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1])
+                            under_ &= st_.terrain_lat <= BEND_LAT_M - 0.5
+                            V_all = V_all.copy()
+                            V_all[np.unique(st_.terrain_t[under_]), 2] -= 0.25
+                        V_, T_, uv_ = sub_mesh(V_all, st_.terrain_t, st_.terrain_uv, rows_, a_, b_)
                     geoms.append(strip_geom(V_, T_, uv_, np.zeros(3)) if len(T_) else None)
                 try:
                     nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), geoms)
