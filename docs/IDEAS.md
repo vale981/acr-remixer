@@ -223,8 +223,13 @@ compare side by side; maybe an option to widen the bent road (lateral
 scale of the road meshes, the terrain shifted out).
 
 **Track selection preview:** the small preview in the track selection
-doesn't show the new stage's map yet (the menu's big route map and
-elevation profile do since 0.4.3).
+didn't show the new stage's map (the menu's big route map and elevation
+profile do since 0.4.3). Done 2026-12-06: the track row's own picture
+row (`<stage>Track`) now shows the new forward route map; not yet seen
+in the game's menu.
+
+**Road width:** done 2026-12-06: Road width (`--road-width`) scales the
+bent real road sideways (0: the stage's own).
 
 **More pacenote calls** (user's request): beyond corners, crests and
 "tightens": ditches, "don't cut", "over bridge", "keep in/out", "jump",
