@@ -173,9 +173,26 @@ surface and ground (what lies under and beside its own route line), its
 trees planted along the generated stretch, the generated surroundings, and
 the start/finish pieces' props kept off it. Checked in the game and with
 the drive check on gravel (Hafren South), snow (Vargasen) and tarmac
-(Bollene). Next: the window (GUI), bending real road pieces onto the
-generated route for detail (verges, rocks), the terrain material's masks,
-pacenotes in / stage out.
+(Bollene). Since then: the window (GUI section "Generated road"),
+pacenotes in / stage out, and the host's real road and terrain out to
+22.5 m bent onto the generated corners, with collision from the host's
+real cross-section (camber, verges, ditches, real road width).
+
+First drive by the user (2026-12-06): "it drives but it's strange"
+(jagged terrain, road a bit narrow and floating above the terrain, poor
+camber, the map very flat), "but otherwise pretty cool". Answered by
+the real cross-section and bent terrain above, smoother noise, crests and
+dips on the road (up to 12 %), and hillsides from 20 m beside the road
+(about ±12 m at 60 m). Next: the user's next drive; more pacenote calls
+(below); the snow triangle pattern at Vargasen 1000 m.
+
+**More pacenote calls** (user's request): beyond corners, crests and
+"tightens": ditches, "don't cut", "over bridge", "keep in/out", "jump",
+"bumps", "narrows", "opens", "water splash" and similar, both called on
+generated roads (from the geometry: a ditch inside a corner from the real
+cross-section, narrows from the road width) and accepted in
+"pacenotes in, stage out". Needs the game's own call vocabulary (which
+words the co-driver has recordings for).
 
 First step (done as above): a "synthetic piece": a host stage with all tiles hidden, one
 template mesh with the generated road and generated collision, driven with

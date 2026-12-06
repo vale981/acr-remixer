@@ -30,9 +30,11 @@ class Strip:
     terrain_uv: np.ndarray | None = None  # (N, 2): world x, y / 20 m
     road_row: np.ndarray | None = None  # (M,) cross-section row of each triangle (for cutting into pieces)
     terrain_row: np.ndarray | None = None
+    terrain_lat: np.ndarray | None = None  # (M,) farthest lateral offset of each terrain triangle's columns (m)
 
 
 TERRAIN_UV_M = 2048.0  # terrain and ground UVs: 0..1 over this many metres, like a game terrain tile
+MAX_GRADE = 0.12  # steepest generated grade (rally roads reach 10-15 %)
 
 # pacenote severity -> corner radius range (m): 1 slowest (plus hairpins), 6 fastest
 SEVERITY_RADIUS = {
@@ -200,8 +202,13 @@ def generate_middle(
         kap = planned[0] if planned is not None else _curvature_plan(length, rng, mix, ds)
         h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]
         xy = p0[:2] + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
-        g = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
-        g = np.clip(g / max(np.abs(g).max(), 1e-9) * 0.09, -0.09, 0.09)
+        # long climbs and descents (~120 m smoothing) with crests and dips on
+        # them (~40 m smoothing); the long ones alone felt flat. The short ones
+        # keep the vertical radius around 1 km (no jumps out of nowhere)
+        g_long = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
+        g_short = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 20.0)
+        g = g_long / max(float(g_long.std()), 1e-9) * 0.055 + g_short / max(float(g_short.std()), 1e-9) * 0.025
+        g = np.clip(g, -MAX_GRADE, MAX_GRADE)
         n = len(g)
         w0 = np.clip(1.0 - np.arange(n) * ds / 80.0, 0.0, 1.0)  # starts with the incoming grade
         w1 = np.clip(1.0 - (n - 1 - np.arange(n)) * ds / 80.0, 0.0, 1.0)  # ends with the outgoing one
@@ -231,10 +238,12 @@ def generate_middle(
     raise ValueError(f"no generated road of {length:.0f} m kept clear of itself in {tries} tries")
 
 
-def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0):
+def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp: float = 15.0):
     """Height of the surrounding ground, H(xy (N, 2)) -> z (N,) in metres: at
-    the road's height near the route (smoothly averaged), rising further out
-    into gentle hills (low-frequency value noise, growing with distance)."""
+    the road's height along the route (smoothly averaged), with relief from
+    20 m out, full by 80 m (near_amp: typical height of hillsides and hollows beside the
+    road, ~150 m across) and gentle hills further out (low-frequency value
+    noise, growing with distance)."""
     from scipy.ndimage import gaussian_filter
     from scipy.interpolate import RegularGridInterpolator
     from scipy.spatial import cKDTree
@@ -248,14 +257,28 @@ def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0):
     noise = gaussian_filter(rng.normal(0.0, 1.0, (len(gx), len(gy))), 3.0)
     noise /= max(np.abs(noise).max(), 1e-9)
     hills = RegularGridInterpolator((gx, gy), noise, bounds_error=False, fill_value=0.0)
+    # relief near the road (hillsides rising on one side, falling on the
+    # other): at road height out to 200 m, the land around felt flat
+    lo2, hi2 = R[:, :2].min(0) - 600.0, R[:, :2].max(0) + 600.0
+    cell2 = 40.0
+    gx2, gy2 = np.arange(lo2[0], hi2[0] + cell2, cell2), np.arange(lo2[1], hi2[1] + cell2, cell2)
+    near_noise = gaussian_filter(rng.normal(0.0, 1.0, (len(gx2), len(gy2))), 2.5)
+    near_noise /= max(float(near_noise.std()), 1e-9)
+    relief = RegularGridInterpolator((gx2, gy2), near_noise, bounds_error=False, fill_value=0.0)
 
     def H(xy):
         xy = np.atleast_2d(xy)[:, :2]
         d, idx = tree.query(xy, k=8)
         w = 1.0 / np.maximum(d, 1.0) ** 2
         z_near = (R[idx, 2] * w).sum(1) / w.sum(1)
+        near = np.clip((d[:, 0] - 20.0) / 60.0, 0.0, 1.0)
         far = np.clip((d[:, 0] - 200.0) / 1500.0, 0.0, 1.0)
-        return z_near + hill_amp * far * (0.6 + hills(xy)) + 0.02 * np.maximum(d[:, 0] - 200.0, 0.0) * far
+        return (
+            z_near
+            + near_amp * near * relief(xy)
+            + hill_amp * far * (0.6 + hills(xy))
+            + 0.02 * np.maximum(d[:, 0] - 200.0, 0.0) * far
+        )
 
     return H
 
@@ -332,8 +355,10 @@ class Bend:
         self.new_t = tn / np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-9)
         self.new_a = new_a
 
-    def __call__(self, P):
-        """World points (N, 3) m -> (new points (N, 3), inside (N,) bool)."""
+    def __call__(self, P, lim=None):
+        """World points (N, 3) m -> (new points (N, 3), inside (N,) bool);
+        lim: lateral limit for `inside` (default: the one given)."""
+        lim = self.lim if lim is None else lim
         P = np.atleast_2d(np.asarray(P, np.float64))
         _, i = self.tree.query(P[:, :2])
         d = P[:, :2] - self.C[i, :2]
@@ -341,7 +366,7 @@ class Bend:
         s = self.s[i] + (d * self.t[i]).sum(1)
         lat = (d * n).sum(1)
         dz = P[:, 2] - self.C[i, 2]
-        inside = (s >= self.s_a) & (s <= self.s_b) & (np.abs(lat) <= self.lim)
+        inside = (s >= self.s_a) & (s <= self.s_b) & (np.abs(lat) <= lim)
         sn = np.clip(self.new_a + (s - self.s_a), 0.0, self.new_s[-1])
         cx = np.interp(sn, self.new_s, self.new[:, 0])
         cy = np.interp(sn, self.new_s, self.new[:, 1])
@@ -351,6 +376,78 @@ class Bend:
         nrm = np.hypot(tx, ty)
         tx, ty = tx / nrm, ty / nrm
         return np.c_[cx - ty * lat, cy + tx * lat, cz + dz], inside
+
+
+class RealSection:
+    """The source stage's real cross-section along its route, from its
+    collision triangles (metres, world, z up): the ground's height above the
+    route line at (distance along the route s, lateral offset lat, + = left),
+    and the road's half width (where its surface material runs out)."""
+
+    def __init__(self, tris, road_tri, src_pts, src_s):
+        from .drivecheck import Collision
+
+        self.col = Collision(
+            tris=np.asarray(tris, np.float64),
+            mesh=np.asarray(road_tri, np.int64),
+            up=np.ones(len(tris)),
+            materials=[],
+            actors=[],
+        )
+        self.road_tri = np.asarray(road_tri, bool)
+        self.pts, self.src_s = np.asarray(src_pts, np.float64), np.asarray(src_s, np.float64)
+        t = np.gradient(self.pts[:, :2], axis=0)
+        self.t = t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+
+    def _frame(self, s):
+        c = np.c_[[np.interp(s, self.src_s, self.pts[:, k]) for k in range(3)]].T
+        tx, ty = np.interp(s, self.src_s, self.t[:, 0]), np.interp(s, self.src_s, self.t[:, 1])
+        nrm = np.maximum(np.hypot(tx, ty), 1e-9)
+        return c, np.c_[-ty / nrm, tx / nrm]
+
+    def _probe(self, s, lat):
+        from .drivecheck import probe
+
+        s, lat = np.broadcast_arrays(np.asarray(s, np.float64), np.asarray(lat, np.float64))
+        c, n = self._frame(s.ravel())
+        Q = c[:, :2] + n * lat.ravel()[:, None]
+        # the highest surface up to 15 m over the route line (embankments),
+        # nothing higher (bridges, other roads above)
+        z, ti = probe(self.col, Q, c[:, 2], above=15.0)
+        return (z - c[:, 2]).reshape(s.shape), ti.reshape(s.shape)
+
+    def dz(self, s, lat):
+        """Ground height above the route line (NaN where there is none)."""
+        return self._probe(s, lat)[0]
+
+    def half_width(self, s, step: float = 0.25, reach: float = 10.0):
+        """The road's half width at each s: the farther edge of the run of road
+        surface around the route line (median over ~25 m)."""
+        s = np.asarray(s, np.float64)
+        lat = np.arange(-reach, reach + step / 2, step)
+        _, ti = self._probe(s[:, None], lat[None, :])
+        road = (ti >= 0) & self.road_tri[np.maximum(ti, 0)]
+        mid = len(lat) // 2
+        hw = np.full(len(s), np.nan)
+        for k in range(len(s)):
+            r = road[k]
+            if not r[mid - 2 : mid + 3].any():
+                continue
+            lo = mid
+            while lo > 0 and r[lo - 1]:
+                lo -= 1
+            hi = mid
+            while hi < len(lat) - 1 and r[hi + 1]:
+                hi += 1
+            hw[k] = max(-lat[lo], lat[hi]) + step / 2
+        ok = np.isfinite(hw)
+        if not ok.any():
+            return hw
+        hw = np.interp(s, s[ok], hw[ok])
+        k = max(1, int(round(25.0 / max(np.median(np.diff(s)) if len(s) > 1 else 25.0, 1e-6))))
+        from scipy.ndimage import median_filter
+
+        return median_filter(hw, size=k, mode="nearest")
 
 
 def sub_mesh(V, T, uv, rows, r0: int, r1: int):
@@ -480,10 +577,16 @@ def road_strip(
     extend: float = 40.0,
     ground=None,
     blend_from: float = 25.0,
+    blend_to: float | None = None,
+    section=None,
+    section_lat: tuple[float, float] = (22.0, 32.0),
 ) -> Strip:
     """Road and terrain along centreline `cl` (N, 3) in metres, running on
     `extend` m straight past both ends (the start and finish areas reach beyond
-    the route's ends)."""
+    the route's ends). section(s (R,), lat (R, C)) -> height above the route
+    line (NaN where it has none): a real cross-section (camber, verges,
+    ditches) out to section_lat[0], fading into the generated one by
+    section_lat[1]; s is the distance along `cl`."""
     cl = np.asarray(cl, np.float64)
     cl_in = cl  # before the extension: the per-point widths refer to it
     if extend > 0:
@@ -502,11 +605,9 @@ def road_strip(
     # row's road scaled to its own width at the end (the vertex counts stay)
     hw = np.atleast_1d(np.asarray(half_road, np.float64))
     half_road = float(np.median(hw))
+    s_rows = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))] - (extend if extend > 0 else 0)
     if hw.size > 1:
         s_in = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.asarray(cl_in)[:, :2], axis=0), axis=1))]
-        s_rows = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))] - (
-            extend if extend > 0 else 0
-        )
         hw_rows = np.interp(s_rows, s_in, hw[: len(s_in)] if len(hw) >= len(s_in) else np.resize(hw, len(s_in)))
     else:
         hw_rows = np.full(len(C), half_road)
@@ -529,10 +630,14 @@ def road_strip(
         L,
     )
     L = _keep_to_own_stretch(C, n, L, half_road, reach, step)
+    from scipy.ndimage import gaussian_filter
+
     rng = np.random.default_rng(seed)
-    noise = rng.normal(0.0, 1.0, L.shape)
-    k = np.ones(9) / 9
-    noise = np.apply_along_axis(lambda v: np.convolve(v, k, mode="same"), 0, noise) * 1.5
+    # gentle undulation beside the road, smooth along it (~30 m) and across
+    # the columns (smoothed along the road only, neighbouring columns moved
+    # independently by up to ~1.5 m: a jagged ground)
+    noise = gaussian_filter(rng.normal(0.0, 1.0, L.shape), (15.0 / step, 2.0), mode="nearest")
+    noise *= 0.6 / max(float(noise.std()), 1e-9)
     noise *= np.clip((np.abs(lat) - (half_road + 3.0)) / 25.0, 0.0, 1.0)[None, :]
     # each row's own road width: the road columns scaled, everything outside
     # them shifted by the difference (heights and UVs keep the median layout)
@@ -543,11 +648,18 @@ def road_strip(
     # another stretch must not squeeze the bank's rise into a wall)
     lat_s = np.sort(lat)
     Z = C[:, None, 2] + np.interp(L, lat_s, dz[np.argsort(lat)]) + noise
-    if ground is not None:  # beyond blend_from the terrain runs into the surrounding ground
-        w = np.clip((np.abs(L) - blend_from) / max(reach - blend_from, 1e-6), 0.0, 1.0)
+    if ground is not None:  # beyond blend_from the terrain runs into the surrounding ground (by blend_to)
+        b_to = reach if blend_to is None else blend_to
+        w = np.clip((np.abs(L) - blend_from) / max(b_to - blend_from, 1e-6), 0.0, 1.0)
         w = w * w * (3 - 2 * w)
         G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
         Z = (1 - w) * Z + w * G
+    if section is not None:  # the real cross-section near the road
+        D = np.asarray(section(s_rows, Lw), np.float64)
+        w = np.clip((section_lat[1] - np.abs(Lw)) / max(section_lat[1] - section_lat[0], 1e-6), 0.0, 1.0)
+        w = w * w * (3 - 2 * w)
+        Zr = C[:, None, 2] + D
+        Z = np.where(np.isfinite(D), (1 - w) * Z + w * np.nan_to_num(Zr), Z)
     V = np.c_[P.reshape(-1, 2), Z.reshape(-1)]
     cols = len(lat)
     road_cols = np.flatnonzero(np.abs(lat) <= half_road + 1e-6)
@@ -564,6 +676,8 @@ def road_strip(
     T_road, T_terr = tris(quads_road), tris(~quads_road)
     rows = np.broadcast_to(i, a.shape)
     row_road, row_terr = np.r_[rows[quads_road], rows[quads_road]], np.r_[rows[~quads_road], rows[~quads_road]]
+    lat_q = np.broadcast_to(np.maximum(np.abs(lat[:-1]), np.abs(lat[1:]))[None, :], a.shape)
+    lat_terr = np.r_[lat_q[~quads_road], lat_q[~quads_road]]
     s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))]
     uv_road = np.c_[((L + half_road) / (2 * half_road)).reshape(-1), np.repeat(s / 7.0, cols)]
     # like the game's terrain tiles: UV 0..1 over 2048 m (their materials read
@@ -577,4 +691,4 @@ def road_strip(
 
     rv, rt, ruv = compact(T_road, uv_road)
     tv, tt, tuv = compact(T_terr, uv_terr)
-    return Strip(rv, rt, tv, tt, ruv, tuv, row_road, row_terr)
+    return Strip(rv, rt, tv, tt, ruv, tuv, row_road, row_terr, lat_terr)

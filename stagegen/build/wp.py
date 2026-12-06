@@ -231,6 +231,13 @@ class _Assign:
 # the PCG forest's actors: PCGPartitionActor, or PCGPartitionGridActor in the
 # Swedish levels (a prefix check for the first one doesn't match the second)
 PCG_FOREST = ("PCGPartitionActor", "PCGPartitionGridActor")
+# synthetic stages: how far beside the route the host's real road and terrain
+# are bent onto the generated stretch (the strip takes the real cross-section
+# out to here, so collision and the bent meshes agree)
+BEND_LAT_M = 22.5
+# synthetic stages: the strip's terrain has run into the surrounding ground
+# (and its hillsides) by this far from the route
+SYNTH_BLEND_TO_M = 70.0
 FOLIAGE_OWNERS = (*PCG_FOREST, "PCGGrassContainer", "InstancedFoliageActor", "PCGStamp")
 # instanced trees in the main level whose root is the world origin (stored as
 # default, so it isn't decoded): their instance positions are world positions
@@ -1458,30 +1465,6 @@ def build_wp_stage(
         _s = arclength(new_cl)
         _m = (_s >= cfg.synthetic_range[0] + 5.0) & (_s <= cfg.synthetic_range[1] - 5.0)
         synth_mid_tree = cKDTree(new_cl[_m, :2]) if _m.any() else None
-    if cfg.synthetic_ground and cfg.synthetic_range:
-        from scipy.interpolate import LinearNDInterpolator
-        from scipy.stats import qmc
-
-        from .synth import ground_field, road_strip
-
-        a_s, b_s = cfg.synthetic_range
-        H0 = ground_field(new_cl)
-        st0 = road_strip(new_cl, half_road=np.asarray(layout.widths) / 2, reach=150.0, ground=H0)
-        cl_s = arclength(new_cl)
-        mid_ = new_cl[(cl_s >= a_s) & (cl_s <= b_s)]
-        lo_, hi_ = mid_[:, :2].min(0) - 70.0, mid_[:, :2].max(0) + 70.0
-        rng_ = np.random.default_rng(int(cfg.synthetic_range[1]) % 9973)
-        Q = qmc.PoissonDisk(2, radius=6.0 / float(max(hi_ - lo_)), seed=rng_).fill_space()
-        Q = lo_ + Q * float(max(hi_ - lo_))
-        d_all, _ = cKDTree(resample(new_cl, 2.0)[:, :2]).query(Q)
-        d_mid, _ = cKDTree(mid_[:, :2]).query(Q)
-        ok_ = (d_all >= 7.0) & (d_mid <= 60.0) & (d_mid <= d_all + 1.0)
-        ok_ &= rng_.random(len(Q)) < np.clip((d_all - 7.0) / 25.0, 0.15, 1.0)  # sparser near the road
-        Q = Q[ok_]
-        zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
-        zf = np.where(np.isfinite(zf), zf, H0(Q))
-        synth_slots = {"P": np.c_[Q, zf - 0.1], "yaw": rng_.uniform(-np.pi, np.pi, len(Q)), "next": 0}
-        rep.checks.append(f"synthetic ground: {len(Q)} tree spots along the generated stretch")
     if cfg.synthetic_ground:
         from .mesh_fill import capacity
         from .synth import cut_plan, ground_tiles, road_strip
@@ -1491,22 +1474,102 @@ def build_wp_stage(
         # ground (the filler's height field, once known; heights don't change
         # the counts the plan depends on). Narrow, the backdrop's holes where
         # the original track tiles were showed sky under the strip.
-        synth_strips = [road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_) for k_ in range(3)]
         # bent real road on the generated stretch: the host's road after the
         # start piece, as long as the stretch (its tiles stay where they are and
-        # their road meshes are bent; they are not templates)
+        # their road and nearby terrain meshes are bent; they are not templates).
+        # The strip takes the real cross-section there (camber, verges, ditches,
+        # the real road width), so collision and the bent meshes agree.
+        synth_section = None
         if cfg.synthetic_bend and cfg.synthetic_range:
-            from .synth import Bend
+            from .synth import Bend, RealSection
 
             a_s, b_s = cfg.synthetic_range
             s_a = float(pieces[0].sb)
             s_b = min(s_a + (b_s - a_s), float(pieces[-1].sa) - 5.0)
             if s_b > s_a + 50.0:
-                half_med = float(np.median(layout.widths)) / 2
-                synth_bend["map"] = Bend(src.points, source_station, s_a, s_b, new_cl, a_s, lim=half_med + 1.5)
+                synth_bend["map"] = Bend(src.points, source_station, s_a, s_b, new_cl, a_s, lim=BEND_LAT_M)
                 synth_bend["range"] = (a_s, a_s + (s_b - s_a))
                 pts_ = src.points[(source_station >= s_a) & (source_station <= s_b)]
                 synth_bend["keys"] = {tuple(k_) for k_ in grid.of(pts_[:, :2])}
+                # the host's collision along its route: road surface = the
+                # material under its route line
+                trk_ = [
+                    m for s_, m in src_meshes if s_ == 0 and re.search(rb"Track\d{4}", m.soft_sub) and len(m.indices)
+                ]
+                rt_ = cKDTree(src.points[:, :2])
+                tris_, ref_ = [], []
+                on_ = collections.Counter()
+                for m in trk_:
+                    A_ = m.vertices[:, [0, 2, 1]][m.indices.reshape(-1, 3)]
+                    d_, _ = rt_.query(A_.mean(1)[:, :2])
+                    on_[m.material_ref] += int((d_ < 1.5).sum())
+                    tris_.append(A_)
+                    ref_.append(np.full(len(A_), m.material_ref))
+                road_ref_ = on_.most_common(1)[0][0] if on_ else None
+                sec_ = RealSection(np.concatenate(tris_), np.concatenate(ref_) == road_ref_, src.points, source_station)
+                a_new, b_new = synth_bend["range"]
+                # new route distance -> host route distance: the start piece and
+                # the bent stretch run on from the host's start; the finish
+                # piece (moved rigidly) from its own start; none in between
+                s_fin_new, s_fin_src = float(b_s), float(pieces[-1].sa)
+
+                def to_src(s, s_a=s_a, a_new=a_new, b_new=b_new, s_fin_new=s_fin_new, s_fin_src=s_fin_src):
+                    s = np.asarray(s, np.float64)
+                    out = np.where(s <= b_new, s_a + (s - a_new), np.nan)
+                    out = np.where(s >= s_fin_new, s_fin_src + (s - s_fin_new), out)
+                    return np.where((out >= source_station[0]) & (out <= source_station[-1]), out, np.nan)
+
+                def synth_section(s_rows, lat, sec_=sec_, to_src=to_src):
+                    ss = np.broadcast_to(to_src(s_rows)[:, None], np.shape(lat))
+                    D = np.full(np.shape(lat), np.nan)
+                    ok = np.isfinite(ss)
+                    if ok.any():
+                        D[ok] = sec_.dz(ss[ok], np.asarray(lat)[ok])
+                    return D
+
+                # the real road's half width along the route
+                s_new_ = arclength(new_cl)
+                inb_ = np.isfinite(to_src(s_new_))
+                hw_real = sec_.half_width(to_src(s_new_[inb_]))
+                if np.isfinite(hw_real).any():
+                    half_ = half_.copy()
+                    half_[inb_] = np.clip(np.nan_to_num(hw_real, nan=float(np.median(half_))), 2.5, 7.5)
+                    rep.checks.append(
+                        f"synthetic ground: the real road's half width "
+                        f"{np.nanmin(hw_real):.1f}-{np.nanmax(hw_real):.1f} m (median {np.nanmedian(hw_real):.1f} m); "
+                        f"its cross-section (camber, verges) out to 22 m"
+                    )
+        synth_strips = [
+            road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, section=synth_section) for k_ in range(3)
+        ]
+        synth_bend["half"] = half_
+        synth_bend["section"] = synth_section
+        if cfg.synthetic_range:  # tree spots, on the strip's final terrain
+            from scipy.interpolate import LinearNDInterpolator
+            from scipy.stats import qmc
+
+            from .synth import ground_field
+
+            a_s, b_s = cfg.synthetic_range
+            H0 = ground_field(new_cl)
+            st0 = road_strip(
+                new_cl, half_road=half_, reach=150.0, ground=H0, blend_to=SYNTH_BLEND_TO_M, section=synth_section
+            )
+            cl_s = arclength(new_cl)
+            mid_ = new_cl[(cl_s >= a_s) & (cl_s <= b_s)]
+            lo_, hi_ = mid_[:, :2].min(0) - 70.0, mid_[:, :2].max(0) + 70.0
+            rng_ = np.random.default_rng(int(cfg.synthetic_range[1]) % 9973)
+            Q = qmc.PoissonDisk(2, radius=6.0 / float(max(hi_ - lo_)), seed=rng_).fill_space()
+            Q = lo_ + Q * float(max(hi_ - lo_))
+            d_all, _ = cKDTree(resample(new_cl, 2.0)[:, :2]).query(Q)
+            d_mid, _ = cKDTree(mid_[:, :2]).query(Q)
+            ok_ = (d_all >= 7.0) & (d_mid <= 60.0) & (d_mid <= d_all + 1.0)
+            ok_ &= rng_.random(len(Q)) < np.clip((d_all - 7.0) / 25.0, 0.15, 1.0)  # sparser near the road
+            Q = Q[ok_]
+            zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
+            zf = np.where(np.isfinite(zf), zf, H0(Q))
+            synth_slots = {"P": np.c_[Q, zf - 0.1], "yaw": rng_.uniform(-np.pi, np.pi, len(Q)), "next": 0}
+            rep.checks.append(f"synthetic ground: {len(Q)} tree spots along the generated stretch")
         cands = []
         # every track tile of the host can be a template (each has its actor in
         # the level), not only those of the layout's pieces
@@ -2605,9 +2668,17 @@ def build_wp_stage(
 
         # the generated ground field (the hidden filler lies 4 m below it)
         synth_H = ground_field(new_cl)
-        half_ = np.asarray(layout.widths, np.float64) / 2  # per point: variable width
         synth_strips = [
-            road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, ground=synth_H) for k_ in range(3)
+            road_strip(
+                new_cl,
+                half_road=synth_bend["half"],
+                reach=150.0,
+                step=2.0 * 2**k_,
+                ground=synth_H,
+                blend_to=SYNTH_BLEND_TO_M,
+                section=synth_bend["section"],
+            )
+            for k_ in range(3)
         ]
         g_final = ground_tiles(new_cl, synth_H)
         synth_ground = {k_: (r_, t_, g_final[i_]) for k_, (r_, t_, i_) in synth_ground.items()}
@@ -2652,14 +2723,16 @@ def build_wp_stage(
                 mpk = Package(fs.read(p_))
                 mi = mesh_export_index(mpk)
                 b_ = mpk.export_bytes(mpk.exports[mi])
-                if "_Road_" not in p_:
+                if "_Road_" not in p_ and "_Terrain_" not in p_:
                     new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
                     continue
+                # road and terrain out to BEND_LAT_M (verges, ditches, banks);
+                # the generated strip carries on from there
                 nb, _ = clip_mesh_payload(b_, lambda cen, pv_=pv_, bend_=bend_: bend_((cen + pv_) / 100)[1])
                 nb, _ = warp_payload(nb, lambda P, pv_=pv_, bend_=bend_: bend_((P + pv_) / 100)[0] * 100 - pv_)
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
                 n_bent += 1
-        if synth_bend:
+        if "range" in synth_bend:
             rep.checks.append(
                 f"synthetic ground: real road bent onto {synth_bend['range'][1] - synth_bend['range'][0]:.0f} m "
                 f"of the generated stretch ({n_bent} road meshes of {len(synth_bend['keys'])} tiles)"
@@ -2697,7 +2770,13 @@ def build_wp_stage(
                             T_all, rows_ = T_all[~off_], rows_[~off_]
                         V_, T_, uv_ = sub_mesh(st_.road_v, T_all, st_.road_uv, rows_, a_, b_)
                     else:
-                        V_, T_, uv_ = sub_mesh(st_.terrain_v, st_.terrain_t, st_.terrain_uv, st_.terrain_row, a_, b_)
+                        T_all, rows_ = st_.terrain_t, st_.terrain_row
+                        if "range" in synth_bend:  # the bent real terrain shows near the road there
+                            s_row = rows_ * stp - 40.0
+                            off_ = (s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1])
+                            off_ &= st_.terrain_lat <= BEND_LAT_M - 0.5
+                            T_all, rows_ = T_all[~off_], rows_[~off_]
+                        V_, T_, uv_ = sub_mesh(st_.terrain_v, T_all, st_.terrain_uv, rows_, a_, b_)
                     geoms.append(strip_geom(V_, T_, uv_, np.zeros(3)) if len(T_) else None)
                 try:
                     nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), geoms)

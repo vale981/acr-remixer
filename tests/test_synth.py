@@ -5,7 +5,7 @@
 
 import numpy as np
 
-from stagegen.build.synth import road_strip
+from stagegen.build.synth import MAX_GRADE, road_strip
 
 
 def flipped(V, T):
@@ -72,7 +72,7 @@ def test_corner_mix_and_generated_road():
     P = generate_middle(np.array([0, 0, 300.0]), 0.0, 0.0, 2000, seed=4, mix=corner_mix("medium:1"))
     seg = np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1)
     assert abs(seg.sum() - 2000) < 10
-    assert np.abs(np.diff(P[:, 2]) / seg).max() <= 0.091  # grade limit
+    assert np.abs(np.diff(P[:, 2]) / seg).max() <= MAX_GRADE + 0.001  # grade limit
     w = road_widths(P, 7.0, 0.15, 5.0, 6.0, seed=1)
     assert abs(w[0] - 5.0) < 1e-6 and abs(w[-1] - 6.0) < 1e-6 and 5.9 < w[len(w) // 2] / 1.0 < 8.1
 
