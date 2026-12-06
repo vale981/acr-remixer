@@ -163,6 +163,20 @@ masks (its layers show in odd patterns), foliage of our own, and above all
 pieces: the build's pieces are cut stretches of real tiles, so a generated
 piece needs its own path through actor and foliage assignment).
 
+**Minimum product working (2026-12-06), command line:**
+`stagegen build --level <host> --synthetic-middle 3000 --seed N
+[--corners slow:20,medium:50,fast:30] [--road-width 6.5] [--road-width-var 0.15]`
+builds the host's real start and finish pieces with a generated road in
+between (straights and corners from the corner mix, clothoid ramps, grade
+limit, kept clear of itself), pacenotes from the new road, the host's road
+surface and ground (what lies under and beside its own route line), its
+trees planted along the generated stretch, the generated surroundings, and
+the start/finish pieces' props kept off it. Checked in the game and with
+the drive check on gravel (Hafren South), snow (Vargasen) and tarmac
+(Bollene). Next: the window (GUI), bending real road pieces onto the
+generated route for detail (verges, rocks), the terrain material's masks,
+pacenotes in / stage out.
+
 First step (done as above): a "synthetic piece": a host stage with all tiles hidden, one
 template mesh with the generated road and generated collision, driven with
 the existing route, pacenote and tour tools.
