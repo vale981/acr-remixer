@@ -31,6 +31,85 @@ class Strip:
     terrain_row: np.ndarray | None = None
 
 
+def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0):
+    """Height of the surrounding ground, H(xy (N, 2)) -> z (N,) in metres: at
+    the road's height near the route (smoothly averaged), rising further out
+    into gentle hills (low-frequency value noise, growing with distance)."""
+    from scipy.ndimage import gaussian_filter
+    from scipy.interpolate import RegularGridInterpolator
+    from scipy.spatial import cKDTree
+
+    R = resample(np.asarray(cl, np.float64), 10.0)
+    tree = cKDTree(R[:, :2])
+    rng = np.random.default_rng(seed + 7)
+    lo, hi = R[:, :2].min(0) - 8000.0, R[:, :2].max(0) + 8000.0
+    cell = 250.0
+    gx, gy = np.arange(lo[0], hi[0] + cell, cell), np.arange(lo[1], hi[1] + cell, cell)
+    noise = gaussian_filter(rng.normal(0.0, 1.0, (len(gx), len(gy))), 3.0)
+    noise /= max(np.abs(noise).max(), 1e-9)
+    hills = RegularGridInterpolator((gx, gy), noise, bounds_error=False, fill_value=0.0)
+
+    def H(xy):
+        xy = np.atleast_2d(xy)[:, :2]
+        d, idx = tree.query(xy, k=8)
+        w = 1.0 / np.maximum(d, 1.0) ** 2
+        z_near = (R[idx, 2] * w).sum(1) / w.sum(1)
+        far = np.clip((d[:, 0] - 200.0) / 1500.0, 0.0, 1.0)
+        return z_near + hill_amp * far * (0.6 + hills(xy)) + 0.02 * np.maximum(d[:, 0] - 200.0, 0.0) * far
+
+    return H
+
+
+def ground_tiles(
+    cl: np.ndarray, H, margin: float = 2500.0, spacing: float = 30.0, n_side: int = 70, sink_m: float = 150.0
+):
+    """The surrounding ground as square grid tiles (n_side x n_side vertices,
+    `spacing` apart) over the route's surroundings: [(V (N, 3), T (M, 3), uv)].
+    Under the road's own strip (within sink_m of the route) the grid sinks
+    by up to 3 m, so it never shows through the strip's terrain."""
+    from scipy.spatial import cKDTree
+
+    R = resample(np.asarray(cl, np.float64), 10.0)
+    tree = cKDTree(R[:, :2])
+    lo, hi = R[:, :2].min(0) - margin, R[:, :2].max(0) + margin
+    size = spacing * (n_side - 1)
+    tiles = []
+    i = np.arange(n_side)
+    gi, gj = np.meshgrid(i, i, indexing="ij")
+    T = []
+    for a in range(n_side - 1):
+        for b in range(n_side - 1):
+            v0 = a * n_side + b
+            T.append([v0, v0 + n_side, v0 + 1])
+            T.append([v0 + 1, v0 + n_side, v0 + n_side + 1])
+    T = np.array(T)
+    for x0 in np.arange(lo[0], hi[0], size):
+        for y0 in np.arange(lo[1], hi[1], size):
+            XY = np.c_[x0 + gi.ravel() * spacing, y0 + gj.ravel() * spacing]
+            Z = H(XY)
+            d, _ = tree.query(XY)
+            s = np.clip(1.0 - d / sink_m, 0.0, 1.0)
+            Z = Z - 3.0 * s * s * (3 - 2 * s)
+            tiles.append((np.c_[XY, Z], T.copy(), XY / 20.0))
+    return tiles
+
+
+def coarse(V: np.ndarray, uv: np.ndarray, n_side: int, k: int):
+    """A ground tile at every k-th grid point (for the template's lower LODs)."""
+    idx = np.arange(0, n_side, k)
+    if idx[-1] != n_side - 1:
+        idx = np.r_[idx, n_side - 1]
+    m = len(idx)
+    sel = (idx[:, None] * n_side + idx[None, :]).ravel()
+    T = []
+    for a in range(m - 1):
+        for b in range(m - 1):
+            v0 = a * m + b
+            T.append([v0, v0 + m, v0 + 1])
+            T.append([v0 + 1, v0 + m, v0 + m + 1])
+    return V[sel], np.array(T), uv[sel]
+
+
 def sub_mesh(V, T, uv, rows, r0: int, r1: int):
     """The triangles of cross-section rows [r0, r1), with their own vertices."""
     sel = (rows >= r0) & (rows < r1)

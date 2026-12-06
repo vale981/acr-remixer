@@ -1427,9 +1427,11 @@ def build_wp_stage(
     # parked underground
     synth_strips: list = []
     synth_fill: dict = {}  # tile key -> (road mesh path, terrain mesh path, (r0, r1) rows of LOD0)
+    synth_ground: dict = {}  # tile key -> (road mesh path, terrain mesh path, ground grid tile)
+    synth_H = None  # the surrounding ground's height field
     if cfg.synthetic_ground:
         from .mesh_fill import capacity
-        from .synth import cut_plan, road_strip
+        from .synth import cut_plan, ground_tiles, road_strip
 
         half_ = float(np.median(layout.widths)) / 2
         # wide: beyond the road the generated terrain runs into the surrounding
@@ -1464,9 +1466,26 @@ def build_wp_stage(
         plan_ = cut_plan(synth_strips[0], [(c_[3][0][0], c_[3][1][0]) for c_ in cands])
         for (key_, road_p, terr_p, _caps), rr in zip(cands, plan_):
             synth_fill[key_] = (road_p, terr_p, rr)
+        # the surrounding ground: grid tiles in the remaining templates' terrain
+        # meshes (their road meshes emptied), on top of the filler, which stays:
+        # the backdrop writes the ground colours (runtime virtual texture) the
+        # road and terrain materials read (parked, everything showed white).
+        # Heights come later from the filler's height field (the counts don't
+        # depend on them); the nearest tiles first when templates run short.
+        g_tiles = ground_tiles(new_cl, lambda xy: np.zeros(len(xy)))
+        ctr_ = new_cl[:, :2].mean(0)
+        order_ = sorted(range(len(g_tiles)), key=lambda i_: float(np.linalg.norm(g_tiles[i_][0][:, :2].mean(0) - ctr_)))
+        free_ = [
+            c_
+            for c_ in cands
+            if c_[0] not in synth_fill and c_[3][1][0][0] >= 70 * 70 and c_[3][1][0][1] >= 2 * 69 * 69
+        ]
+        for c_, i_ in zip(free_, order_):
+            synth_ground[c_[0]] = (c_[1], c_[2], i_)
         rep.checks.append(
             f"synthetic ground: visible mesh in {len(synth_fill)} of the host's track tiles "
-            f"(of {len(cands)} usable as templates)"
+            f"(of {len(cands)} usable as templates); surrounding ground: {len(synth_ground)} of "
+            f"{len(g_tiles)} grid tiles of {29 * 70 / 1000:.1f} km"
         )
     route_pts_new = resample(new_cl, 10.0)
     route_tree_new = cKDTree(route_pts_new[:, :2])  # scenery near the new road
@@ -1565,7 +1584,12 @@ def build_wp_stage(
                         low = Wg[Wg[:, 2] <= Wg[:, 2].min() + 20.0]
                         _, i_low = route_tree_new.query(low[:, :2].mean(0))
                         z_near = float(route_pts_new[i_low, 2])
-                        if Wg[:, 2].min() > route_z_max - 10.0 or Wg[:, 2].min() > z_near + 40.0 or d_r.min() < 500.0:
+                        if (
+                            Wg[:, 2].min() > route_z_max - 10.0
+                            or Wg[:, 2].min() > z_near + 40.0
+                            or d_r.min() < 500.0
+                            or cfg.synthetic_ground  # the generated ground replaces the surroundings
+                        ):
                             put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
                             rep.moved["giant scenery parked (would float or cut through)"] += 1
                             scenery_log.append(f"{nm_} parked (bottom {Wg[:, 2].min():.0f} m, {d_r.min():.0f} m away)")
@@ -1613,7 +1637,7 @@ def build_wp_stage(
                 key = tile_key(pkg_src[path], (int(m.group(1)), int(m.group(2))))
                 tile_pivot[key] = c.loc.copy()
                 if cfg.synthetic_ground:  # templates at the origin (mesh = world), the rest underground
-                    if layer == 0 and key in synth_fill:
+                    if layer == 0 and (key in synth_fill or key in synth_ground):
                         put(c, np.zeros(3), np.zeros(3), "synthetic ground tile")
                     else:
                         put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
@@ -2479,15 +2503,61 @@ def build_wp_stage(
     # template meshes filled with the strip
     if cfg.synthetic_ground:
         from .mesh_fill import fill_payload, strip_geom
-        from .synth import road_strip, sub_mesh
+        from .synth import coarse, road_strip, sub_mesh
 
+        from .synth import ground_field, ground_tiles
+
+        # the stage terrain's height around the route (the filler's field), or
+        # generated hills without a filler
         if filler_h is not None:
-            ground_ = lambda xy: filler_h(xy) + cfg.filler_below  # noqa: E731 - the stage terrain's height there
-            half_ = float(np.median(layout.widths)) / 2
-            synth_strips = [
-                road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, ground=ground_) for k_ in range(3)
-            ]
+            synth_H = lambda xy: filler_h(xy) + cfg.filler_below  # noqa: E731
+        else:
+            synth_H = ground_field(new_cl)
+        half_ = float(np.median(layout.widths)) / 2
+        synth_strips = [
+            road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, ground=synth_H) for k_ in range(3)
+        ]
+        g_final = ground_tiles(new_cl, synth_H)
+        synth_ground = {k_: (r_, t_, g_final[i_]) for k_, (r_, t_, i_) in synth_ground.items()}
+        # every other mesh of a template tile (some tiles have several road and
+        # terrain meshes) shows nothing: its actor stands at the origin, so its
+        # original geometry would hang shifted by the tile's position (ribbons
+        # of terrain in the sky)
+        used_ = {p for r_, t_, _ in list(synth_fill.values()) + list(synth_ground.values()) for p in (r_, t_)}
+        n_emptied = 0
+        for key_ in set(synth_fill) | set(synth_ground):
+            _k, (ty_, tx_) = split_tile_key(key_)
+            gen_ = f"/{srcs[0].stage.name}/GeneratedSplits/"
+            stem_ = f"SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_"
+            for p_ in [
+                x for x in fs.index if gen_ in x and x.rsplit("/", 1)[-1].startswith(stem_) and x.endswith(".uasset")
+            ]:
+                if p_ in used_:
+                    continue
+                mpk = Package(fs.read(p_))
+                mi = mesh_export_index(mpk)
+                b_ = mpk.export_bytes(mpk.exports[mi])
+                new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
+                n_emptied += 1
+        if n_emptied:
+            rep.checks.append(f"synthetic ground: {n_emptied} other meshes of template tiles emptied")
         n_filled = 0
+        for key_, (road_p, terr_p, (V_g, T_g, uv_g)) in synth_ground.items():
+            for p_ in (road_p, terr_p):
+                mpk = Package(fs.read(p_))
+                mi = mesh_export_index(mpk)
+                n_lods = len(find_lods(mpk.export_bytes(mpk.exports[mi])))
+                if p_ == road_p:  # the road mesh of a ground template shows nothing
+                    geoms = [None] * n_lods
+                else:
+                    geoms = [strip_geom(V_g, T_g, uv_g, np.zeros(3))]
+                    for k_ in (2, 4)[: n_lods - 1]:
+                        geoms.append(
+                            strip_geom(*coarse(V_g, uv_g, 70, k_)[:2], coarse(V_g, uv_g, 70, k_)[2], np.zeros(3))
+                        )
+                nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), geoms)
+                new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
+            n_filled += 1
         for key_, (road_p, terr_p, (r0, r1)) in synth_fill.items():
             s0, s1 = r0 * 2.0, r1 * 2.0  # LOD0 rows are 2 m apart
             for p_, part in ((road_p, "road"), (terr_p, "terrain")):
@@ -2509,8 +2579,8 @@ def build_wp_stage(
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
                 n_filled += 1
         rep.checks.append(
-            f"synthetic ground: {n_filled} template meshes filled with the generated road and terrain"
-            + (" (terrain runs into the surrounding ground)" if filler_h is not None else "")
+            f"synthetic ground: {n_filled} template meshes filled with the generated road, terrain and "
+            f"surrounding ground"
         )
 
     # ---- baked collision
@@ -2556,7 +2626,9 @@ def build_wp_stage(
             + (pm_name.get(terr_m.material_ref, "?") if terr_m else "none found")
         )
         strip = synth_strips[0]  # the visible strip's finest level: the car drives on what is shown
-        for ref, V, T in ((road_m, strip.road_v, strip.road_t), (terr_m, strip.terrain_v, strip.terrain_t)):
+        parts_ = [(road_m, strip.road_v, strip.road_t), (terr_m, strip.terrain_v, strip.terrain_t)]
+        parts_ += [(terr_m, V_g, T_g) for _r, _t, (V_g, T_g, _uv) in synth_ground.values()]  # off the road too
+        for ref, V, T in parts_:
             if ref is None:
                 continue
             A = V[T]
