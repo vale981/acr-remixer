@@ -12,6 +12,7 @@ of the corner radius, so the strip never folds over itself.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -81,6 +82,72 @@ def road_widths(P: np.ndarray, mean: float, var: float, w_start: float, w_end: f
     return w * b + w_end * (1 - b)
 
 
+def pacenote_plan(text: str, ds: float = 2.0):
+    """A road written as pacenotes -> (curvature every ds m (1/m, + = right in the game),
+    height offsets every ds m). Notes: L1..L6 / R1..R6 (the severity sets the
+    radius), modifiers long / short (how far it turns), tightens / opens (the
+    radius changes through it), into (no straight to the next note), a number
+    (a straight of that many metres), crest / dip (a rise / drop of 3 m over
+    60 m). Without into or a number, notes are 40 m apart."""
+    toks = text.replace(",", " ").split()
+    kap: list = []
+    dz: list = []
+    gap = 40.0
+    i = 0
+
+    def straight(m):
+        n = int(m / ds)
+        kap.extend([0.0] * n)
+        dz.extend([0.0] * n)
+
+    pending = None  # crest / dip for the next stretch
+    while i < len(toks):
+        t = toks[i].lower()
+        i += 1
+        if t.replace(".", "", 1).isdigit():
+            straight(float(t))
+            gap = 0.0
+            continue
+        if t == "into":
+            gap = 0.0
+            continue
+        if t in ("crest", "dip"):
+            pending = 1.0 if t == "crest" else -1.0
+            continue
+        m = re.fullmatch(r"([lr])([1-6])", t)
+        if not m:
+            raise ValueError(f"pacenote {toks[i - 1]!r} not understood (e.g. L4 long into R2 tightens 100 crest R5)")
+        if gap:
+            straight(gap)
+        gap = 40.0
+        # the game's world is left-handed (y mirrored against these numbers):
+        # positive curvature here is a right-hander there
+        d = -1.0 if m.group(1) == "l" else 1.0
+        sev = int(m.group(2))
+        mods = set()
+        while i < len(toks) and toks[i].lower() in ("long", "short", "tightens", "opens"):
+            mods.add(toks[i].lower())
+            i += 1
+        r_lo, r_hi = SEVERITY_RADIUS[sev]
+        r = (r_lo + r_hi) / 2
+        ang = np.radians(110.0 if sev <= 2 else 60.0)
+        ang *= 1.6 if "long" in mods else (0.5 if "short" in mods else 1.0)
+        arc = r * ang
+        ramp = min(max(0.25 * arc, 10.0), 60.0)
+        n_r, n_c = max(int(ramp / ds), 1), max(int((arc - ramp) / ds), 1)
+        f = np.linspace(1.0, 0.7 if "tightens" in mods else (1.4 if "opens" in mods else 1.0), n_c)
+        seg = list(np.linspace(0.0, d / r, n_r)) + list(d / (r * f)) + list(np.linspace(d / (r * f[-1]), 0.0, n_r))
+        kap.extend(seg)
+        dz.extend([0.0] * len(seg))
+        if pending is not None:  # the rise / drop right after the corner
+            n = int(60.0 / ds)
+            kap.extend([0.0] * n)
+            dz.extend(list(pending * 3.0 * np.sin(np.linspace(0.0, np.pi, n))))
+            pending = None
+    straight(40.0)
+    return np.array(kap), np.array(dz)
+
+
 def _curvature_plan(length: float, rng, mix: dict, ds: float):
     """Curvature along the road (1/m, + = left) every ds m: straights and
     corners in turn, each corner with linear entry and exit ramps (clothoids)
@@ -115,6 +182,7 @@ def generate_middle(
     end_grade: float = 0.0,
     clearance: float = 70.0,
     tries: int = 200,
+    notes: str | None = None,
 ) -> np.ndarray:
     """A generated road from p0 (3,) heading heading0 (rad, x axis = 0) and
     grade grade0: about `length` m of straights and corners (see
@@ -126,9 +194,10 @@ def generate_middle(
 
     ds = 2.0
     mix = mix or DEFAULT_MIX
-    for k in range(tries):
+    planned = pacenote_plan(notes, ds) if notes else None  # a road written as pacenotes
+    for k in range(1 if planned is not None else tries):
         rng = np.random.default_rng(seed * 1000 + k)
-        kap = _curvature_plan(length, rng, mix, ds)
+        kap = planned[0] if planned is not None else _curvature_plan(length, rng, mix, ds)
         h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]
         xy = p0[:2] + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
         g = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
@@ -138,6 +207,8 @@ def generate_middle(
         w1 = np.clip(1.0 - (n - 1 - np.arange(n)) * ds / 80.0, 0.0, 1.0)  # ends with the outgoing one
         g = g * (1 - w0) * (1 - w1) + grade0 * w0 + end_grade * w1
         z = p0[2] + np.r_[0.0, np.cumsum(g[:-1] * ds)]
+        if planned is not None:
+            z = z + planned[1][: len(z)]  # crests and dips
         P = np.c_[xy, z]
         # clearance from itself (points more than 3 clearances apart along the road)
         tree = cKDTree(P[:, :2])
@@ -152,6 +223,11 @@ def generate_middle(
             if len(d_) and d_.min() < clearance:
                 continue
         return P
+    if planned is not None:
+        raise ValueError(
+            "the pacenotes make a road that comes back near itself (within "
+            f"{clearance:.0f} m): add straights (numbers) or turn the other way somewhere"
+        )
     raise ValueError(f"no generated road of {length:.0f} m kept clear of itself in {tries} tries")
 
 

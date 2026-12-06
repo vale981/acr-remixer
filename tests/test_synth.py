@@ -75,3 +75,18 @@ def test_corner_mix_and_generated_road():
     assert np.abs(np.diff(P[:, 2]) / seg).max() <= 0.091  # grade limit
     w = road_widths(P, 7.0, 0.15, 5.0, 6.0, seed=1)
     assert abs(w[0] - 5.0) < 1e-6 and abs(w[-1] - 6.0) < 1e-6 and 5.9 < w[len(w) // 2] / 1.0 < 8.1
+
+
+def test_pacenotes_in_stage_out():
+    """A road written as pacenotes reads back as the same calls (directions in the game's frame)."""
+    from stagegen.build.synth import generate_middle
+    from stagegen.pacenotes import generate
+
+    txt = "L4 long into R2 100 crest R5 50 L3 R6 long 150 L2"
+    P = generate_middle(np.array([0, 0, 300.0]), 0.0, 0.0, 0, seed=1, notes=txt)
+    calls = [n.text for n in generate(P, 2.0)]
+    turns = [c for c in calls if c.startswith(("Left", "Right", "Into"))]
+    want = ["Left4", "Right2", "Right5", "Left3", "Right6", "Left2"]
+    got = [t.replace("Into ", "").split()[0] for t in turns]
+    assert got == want, calls
+    assert "Crest" in calls

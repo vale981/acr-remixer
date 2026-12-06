@@ -127,6 +127,8 @@ def _own_name(a) -> str:
 
     m = re.match(r"[A-Z][a-z]+(?:[A-Z][a-z]+)?S\d+(.*)$", a.level)
     short = m.group(1) if m and m.group(1) else re.sub(r"\d", "", a.level)
+    if getattr(a, "pacenotes", ""):  # a road written as pacenotes: by the notes
+        return f"SGN{_fnv_tag(' '.join(a.pacenotes.lower().split()))}{short}"
     if getattr(a, "synthetic_middle", 0):  # generated road: by seed and its length
         return f"SGG{a.seed}L{int(a.synthetic_middle)}{short}"
     if getattr(a, "code", None):
@@ -176,6 +178,8 @@ def _out_dir(a) -> str:
         return os.path.join(a.out, f"{a.level}_seed{a.seed}")
     if getattr(a, "code", None):
         return os.path.join(a.out, f"{a.level}_code{_code_tag(a)}")
+    if getattr(a, "pacenotes", ""):
+        return os.path.join(a.out, f"{a.level}_notes{_fnv_tag(' '.join(a.pacenotes.lower().split()))}")
     if getattr(a, "synthetic_middle", 0):  # a generated road (the GUI's build_dir does the same)
         return os.path.join(a.out, f"{a.level}_gen{a.seed}L{int(a.synthetic_middle)}")
     # mixed stages: every level in the name (the GUI's build_dir does the same)
@@ -220,7 +224,17 @@ def _synthetic_middle(a, best):
     h0, g0 = dir_at(A, True)
     h1, g1 = dir_at(B, False)
     mix = corner_mix(getattr(a, "corners", "") or "")
-    mid = generate_middle(A[-1], h0, g0, a.synthetic_middle, seed=a.seed, mix=mix, avoid=A, end_grade=g1)
+    mid = generate_middle(
+        A[-1],
+        h0,
+        g0,
+        a.synthetic_middle,
+        seed=a.seed,
+        mix=mix,
+        avoid=A,
+        end_grade=g1,
+        notes=getattr(a, "pacenotes", "") or None,
+    )
     he, _ = dir_at(mid, True)
     dyaw = he - h1
     c, s = np.cos(dyaw), np.sin(dyaw)
@@ -471,7 +485,7 @@ def _build_wp(a, paks: str) -> int:
         # its own level and menu entry next to the original stage
         cfg.own_level = _own_name(a)
         if getattr(a, "synthetic_middle", 0):
-            kind = f"generated seed {a.seed}"
+            kind = "from pacenotes" if getattr(a, "pacenotes", "") else f"generated seed {a.seed}"
         elif getattr(a, "code", None):
             kind = f"shared {_code_tag(a)}"
         elif getattr(a, "concat", False):
@@ -865,6 +879,13 @@ def main(argv=None):
         "road generated)",
     )
     b.add_argument(
+        "--pacenotes",
+        default="",
+        metavar="NOTES",
+        help="experimental: the generated road written as pacenotes, e.g. 'L4 long into R2 tightens 100 crest R5' "
+        "(L/R 1-6, long, short, tightens, opens, into, straights in m, crest, dip); sets --synthetic-middle",
+    )
+    b.add_argument(
         "--road-width", type=float, default=0.0, metavar="M", help="generated road: mean width (default: the start's)"
     )
     b.add_argument(
@@ -956,6 +977,14 @@ def main(argv=None):
         "--override", action="store_true", help="replace the original stage instead of adding a new one (old behaviour)"
     )
     a = ap.parse_args(argv)
+    if getattr(a, "pacenotes", ""):
+        # a road written as pacenotes: its length follows from them
+        from .build.synth import pacenote_plan
+
+        try:
+            a.synthetic_middle = float(len(pacenote_plan(a.pacenotes)[0]) * 2.0)
+        except ValueError as e:
+            raise SystemExit(f"--pacenotes: {e}") from None
     if a.cmd == "install":
         return _install(a)
     if a.cmd == "check":
