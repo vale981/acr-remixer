@@ -186,6 +186,37 @@ dips on the road (up to 12 %), and hillsides from 20 m beside the road
 (about ±12 m at 60 m). Next: the user's next drive; more pacenote calls
 (below); the snow triangle pattern at Vargasen 1000 m.
 
+Second drive (same day): "pretty drivable"; terraces beside the road at
+0.7 km (fixed: the section read only the track tiles, see git log);
+the road still feels narrower than in the built-in stages; the ripples
+were only visual.
+
+**Ground texture: fake gravel roads** (user's request: "maybe the ground
+texture could be generated as well (otherwise there are weird fake gravel
+roads everywhere)"). Not solved yet. Ruled out with builds and camera
+tours (no visible change): the generated strip's UVs (constant UV), the
+backdrop's UV0 (a planar mapping onto one 4096 m mask over the level),
+the bent road meshes' lateral extent (cut at the road's edge), lifting
+the strip over the host's gravel areas (the collision shows grass at the
+patches), the ground tiles' UVs (pointed at a road-free part of their
+mask). So the terrain materials (`MI_Terrain9MatBlend10xx`, one per mesh,
+nine-layer blend) take their masks by world position or through the
+runtime virtual texture, not by UV. Next: read the material's parameters
+and which textures it samples how (UE source/editor with the cooked
+material), then either move what writes the virtual texture or give the
+ground meshes a material instance with clean masks.
+
+**Road width:** the host's border splines say 3.8 m (median) on Hafren
+South; the generated road used that before 2026-12-06 (too narrow). Now
+the bent real road shows its own width (gravel 6.2 m median from the
+collision). Still feels narrower than the built-in stages to the user:
+compare side by side; maybe an option to widen the bent road (lateral
+scale of the road meshes, the terrain shifted out).
+
+**Track selection preview:** the small preview in the track selection
+doesn't show the new stage's map yet (the menu's big route map and
+elevation profile do since 0.4.3).
+
 **More pacenote calls** (user's request): beyond corners, crests and
 "tightens": ditches, "don't cut", "over bridge", "keep in/out", "jump",
 "bumps", "narrows", "opens", "water splash" and similar, both called on
