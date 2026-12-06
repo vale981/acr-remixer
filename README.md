@@ -151,6 +151,28 @@ every stage used (`R3:WalesS4HafrenSouth+GreeceS3Elatia:0-319,1@9886-11231r,...`
 (`WalesS4HafrenSouth/4500/1/FGL`) only described the search settings; newer
 versions find a different stage with them.
 
+**Generated road (experimental).** Instead of joining pieces of the
+original stage, the window's *Generated road* section builds a road of its
+own: the chosen stage gives the start, the finish, the road surface (gravel,
+snow or tarmac) and the trees, and everything in between is generated, with
+pacenotes to match.
+
+- **Corners:** three sliders set the share of slow (1–2), medium (3–4) and
+  fast (5–6) corners; *Length* is the length of the generated road, *Seed*
+  draws another road with the same settings.
+- **Pacenotes:** or write the road yourself in the co-driver's language,
+  e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
+  `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a
+  number (a straight of that many metres), `crest`, `dip`.
+- **Road width:** its mean width (0 = the stage's own) and how much it
+  varies along the road.
+
+From the command line: `--synthetic-middle 3000 --corners
+slow:20,medium:50,fast:30 --road-width 6.5`, or `--pacenotes "L4 long into
+R2"`. Generated stages have no share code yet (rebuild them with the same
+settings). Known: a pattern of triangles in the snow beside the road at one
+spot on Vargåsen.
+
 The **Map** tab shows the generated route from above (each colour is one piece
 of an original stage). Before generating, *List pieces / inspect stock map*
 switches it to the untouched stock route: every interval between tile crossings
