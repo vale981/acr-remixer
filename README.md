@@ -155,7 +155,8 @@ versions find a different stage with them.
 original stage, the window's *Generated road* section builds a road of its
 own: the chosen stage gives the start, the finish, the road surface (gravel,
 snow or tarmac) and the trees, and everything in between is generated, with
-pacenotes to match.
+pacenotes to match. The generated corners show the stage's real road (its
+ruts, edges and kerbs), bent onto them.
 
 - **Corners:** three sliders set the share of slow (1–2), medium (3–4) and
   fast (5–6) corners; *Length* is the length of the generated road, *Seed*
