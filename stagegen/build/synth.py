@@ -25,6 +25,49 @@ class Strip:
     road_t: np.ndarray  # (M, 3) indices into road_v
     terrain_v: np.ndarray
     terrain_t: np.ndarray
+    road_uv: np.ndarray | None = None  # (N, 2): across the road 0..1, along it 1 per 7 m
+    terrain_uv: np.ndarray | None = None  # (N, 2): world x, y / 20 m
+    road_row: np.ndarray | None = None  # (M,) cross-section row of each triangle (for cutting into pieces)
+    terrain_row: np.ndarray | None = None
+
+
+def sub_mesh(V, T, uv, rows, r0: int, r1: int):
+    """The triangles of cross-section rows [r0, r1), with their own vertices."""
+    sel = (rows >= r0) & (rows < r1)
+    used, inv = np.unique(T[sel], return_inverse=True)
+    return V[used], inv.reshape(-1, 3), uv[used]
+
+
+def cut_plan(strip: Strip, caps: list) -> list[tuple[int, int]]:
+    """Cut a strip along the route into consecutive row ranges, one per
+    template: caps[k] = ((road vertices, road triangles), (terrain vertices,
+    terrain triangles)) the k-th template's meshes take. Raises ValueError if
+    the templates can't hold the whole strip."""
+    n_rows = int(max(strip.road_row.max(), strip.terrain_row.max())) + 1
+    out, r0 = [], 0
+    for (rv, rt), (tv, tt) in caps:
+        if r0 >= n_rows:
+            break
+
+        def fits(r1):
+            a = sub_mesh(strip.road_v, strip.road_t, strip.road_uv, strip.road_row, r0, r1)
+            b = sub_mesh(strip.terrain_v, strip.terrain_t, strip.terrain_uv, strip.terrain_row, r0, r1)
+            return len(a[0]) <= rv and len(a[1]) <= rt and len(b[0]) <= tv and len(b[1]) <= tt
+
+        lo, hi = r0, n_rows  # largest r1 that fits (binary search)
+        if not fits(r0 + 1):
+            continue
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if fits(mid):
+                lo = mid
+            else:
+                hi = mid - 1
+        out.append((r0, lo))
+        r0 = lo
+    if r0 < n_rows:
+        raise ValueError(f"templates hold {r0} of {n_rows} cross-section rows")
+    return out
 
 
 def profile(half_road: float, reach: float):
@@ -61,8 +104,47 @@ def _turn_radius(P: np.ndarray) -> np.ndarray:
     return 1.0 / np.where(np.abs(k) < 1e-5, 1e-5 * np.sign(k + 1e-12), k)
 
 
+def _keep_to_own_stretch(C, n, L, half_road, reach, step):
+    """Where the route comes back near itself (switchbacks, loops), a cross-
+    section's terrain would lie over the other stretch's road: on each side it
+    reaches out only while its points are nearer to their own stretch than to
+    any other (the offsets beyond the verge are compressed to that, so the
+    vertex counts stay the same)."""
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+    from scipy.spatial import cKDTree
+
+    edge = half_road + 2.0
+    P = C[:, None, :2] + n[:, None, :] * L[:, :, None]
+    _, own = cKDTree(C[:, :2]).query(P.reshape(-1, 2))
+    own = own.reshape(L.shape)
+    rows = np.arange(len(C))[:, None]
+    foreign = np.abs(own - rows) * step > np.abs(L) * 1.5 + 10.0
+    out = L.copy()
+    for side in (-1, 1):
+        cols = np.flatnonzero(np.sign(L[0]) == side)
+        cols = cols[np.argsort(np.abs(L[0, cols]))]  # outward
+        allowed = np.full(len(C), reach)
+        for c in cols:
+            hit = foreign[:, c] & (allowed == reach)
+            allowed[hit] = np.maximum(np.abs(L[hit, c]) * 0.45, edge + 0.5)  # stop well short of the other road
+        allowed = uniform_filter1d(minimum_filter1d(allowed, 15), 9)
+        for c in cols:
+            a = np.abs(L[:, c])
+            beyond = a > edge
+            scaled = edge + (a - edge) * (allowed - edge) / max(reach - edge, 1e-6)
+            out[:, c] = np.where(beyond, side * np.minimum(a, scaled), L[:, c])
+    return out
+
+
 def road_strip(
-    cl: np.ndarray, half_road: float = 3.5, reach: float = 40.0, step: float = 2.0, seed: int = 0, extend: float = 40.0
+    cl: np.ndarray,
+    half_road: float = 3.5,
+    reach: float = 40.0,
+    step: float = 2.0,
+    seed: int = 0,
+    extend: float = 40.0,
+    ground=None,
+    blend_from: float = 25.0,
 ) -> Strip:
     """Road and terrain along centreline `cl` (N, 3) in metres, running on
     `extend` m straight past both ends (the start and finish areas reach beyond
@@ -97,13 +179,22 @@ def road_strip(
         ),
         L,
     )
+    L = _keep_to_own_stretch(C, n, L, half_road, reach, step)
     rng = np.random.default_rng(seed)
     noise = rng.normal(0.0, 1.0, L.shape)
     k = np.ones(9) / 9
     noise = np.apply_along_axis(lambda v: np.convolve(v, k, mode="same"), 0, noise) * 1.5
     noise *= np.clip((np.abs(lat) - (half_road + 3.0)) / 25.0, 0.0, 1.0)[None, :]
     P = C[:, None, :2] + n[:, None, :] * L[:, :, None]
-    Z = C[:, None, 2] + dz[None, :] + noise
+    # heights from the actual distance to the road (compressed offsets near
+    # another stretch must not squeeze the bank's rise into a wall)
+    lat_s = np.sort(lat)
+    Z = C[:, None, 2] + np.interp(L, lat_s, dz[np.argsort(lat)]) + noise
+    if ground is not None:  # beyond blend_from the terrain runs into the surrounding ground
+        w = np.clip((np.abs(L) - blend_from) / max(reach - blend_from, 1e-6), 0.0, 1.0)
+        w = w * w * (3 - 2 * w)
+        G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
+        Z = (1 - w) * Z + w * G
     V = np.c_[P.reshape(-1, 2), Z.reshape(-1)]
     cols = len(lat)
     road_cols = np.flatnonzero(np.abs(lat) <= half_road + 1e-6)
@@ -118,11 +209,16 @@ def road_strip(
         return np.r_[np.c_[a[mask], c[mask], b[mask]], np.c_[b[mask], c[mask], d[mask]]]
 
     T_road, T_terr = tris(quads_road), tris(~quads_road)
+    rows = np.broadcast_to(i, a.shape)
+    row_road, row_terr = np.r_[rows[quads_road], rows[quads_road]], np.r_[rows[~quads_road], rows[~quads_road]]
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))]
+    uv_road = np.c_[((L + half_road) / (2 * half_road)).reshape(-1), np.repeat(s / 7.0, cols)]
+    uv_terr = V[:, :2] / 20.0
 
-    def compact(T):
+    def compact(T, uv):
         used, inv = np.unique(T, return_inverse=True)
-        return V[used], inv.reshape(-1, 3)
+        return V[used], inv.reshape(-1, 3), uv[used]
 
-    rv, rt = compact(T_road)
-    tv, tt = compact(T_terr)
-    return Strip(rv, rt, tv, tt)
+    rv, rt, ruv = compact(T_road, uv_road)
+    tv, tt, tuv = compact(T_terr, uv_terr)
+    return Strip(rv, rt, tv, tt, ruv, tuv, row_road, row_terr)

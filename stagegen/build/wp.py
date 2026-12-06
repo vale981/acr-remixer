@@ -1420,6 +1420,54 @@ def build_wp_stage(
 
     forest_nobox = [0]
     giant_split: list = []  # giant meshes carrying the route: (package path, component, mesh path)
+    # synthetic ground: the generated strip at three detail levels (one per
+    # mesh LOD) and the host's own track tiles as templates for its visible
+    # mesh: each template actor stands at the origin and its road and terrain
+    # meshes are filled with one stretch of the strip; other tile actors are
+    # parked underground
+    synth_strips: list = []
+    synth_fill: dict = {}  # tile key -> (road mesh path, terrain mesh path, (r0, r1) rows of LOD0)
+    if cfg.synthetic_ground:
+        from .mesh_fill import capacity
+        from .synth import cut_plan, road_strip
+
+        half_ = float(np.median(layout.widths)) / 2
+        # wide: beyond the road the generated terrain runs into the surrounding
+        # ground (the filler's height field, once known; heights don't change
+        # the counts the plan depends on). Narrow, the backdrop's holes where
+        # the original track tiles were showed sky under the strip.
+        synth_strips = [road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_) for k_ in range(3)]
+        cands = []
+        for (lay_, key_), _j in tile_pieces.items():
+            if lay_:
+                continue
+            k_src_, (ty_, tx_) = split_tile_key(key_)
+            if k_src_:
+                continue
+            gen_ = f"/{srcs[0].stage.name}/GeneratedSplits/"
+            stem_ = f"SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_"
+            ps_ = [
+                x for x in fs.index if gen_ in x and x.rsplit("/", 1)[-1].startswith(stem_) and x.endswith(".uasset")
+            ]
+            road_p = next((x for x in ps_ if "_Road_" in x), None)
+            terr_p = next((x for x in ps_ if "_Terrain_" in x), None)
+            if not road_p or not terr_p:
+                continue
+            caps_ = []
+            for x in (road_p, terr_p):
+                mpk_ = Package(fs.read(x))
+                caps_.append(capacity(mpk_.export_bytes(mpk_.exports[mesh_export_index(mpk_)])))
+            if len(caps_[0]) < 3 or len(caps_[1]) < 3:
+                continue
+            cands.append((key_, road_p, terr_p, caps_))
+        cands.sort(key=lambda c_: -(c_[3][0][0][1] + c_[3][1][0][1]))
+        plan_ = cut_plan(synth_strips[0], [(c_[3][0][0], c_[3][1][0]) for c_ in cands])
+        for (key_, road_p, terr_p, _caps), rr in zip(cands, plan_):
+            synth_fill[key_] = (road_p, terr_p, rr)
+        rep.checks.append(
+            f"synthetic ground: visible mesh in {len(synth_fill)} of the host's track tiles "
+            f"(of {len(cands)} usable as templates)"
+        )
     route_pts_new = resample(new_cl, 10.0)
     route_tree_new = cKDTree(route_pts_new[:, :2])  # scenery near the new road
     route_z_max = float(new_cl[:, 2].max())
@@ -1564,6 +1612,12 @@ def build_wp_stage(
             if m:
                 key = tile_key(pkg_src[path], (int(m.group(1)), int(m.group(2))))
                 tile_pivot[key] = c.loc.copy()
+                if cfg.synthetic_ground:  # templates at the origin (mesh = world), the rest underground
+                    if layer == 0 and key in synth_fill:
+                        put(c, np.zeros(3), np.zeros(3), "synthetic ground tile")
+                    else:
+                        put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
+                    continue
                 if (layer, key) in tile_pieces:
                     loc, rot = rigid_raw(tile_pieces[(layer, key)], p_m, c.rot)
                     put(c, loc, rot, "track tile")
@@ -1877,7 +1931,7 @@ def build_wp_stage(
     # every (layer, tile) gets its own clipped meshes: layer 0 in place, layer k
     # as copies (layer_assets; the cell copies are pointed at them)
     layer_assets: dict[tuple, bytes] = {}  # (layer, mesh path) -> package bytes
-    clip_items = [] if cfg.debug_no_clip else sorted(tile_pieces.items())
+    clip_items = [] if (cfg.debug_no_clip or cfg.synthetic_ground) else sorted(tile_pieces.items())
     for k_clip, ((lay, key), j) in enumerate(clip_items):
         span(0.55, 0.75, k_clip, len(clip_items), "clipping and blending terrain")
         if key not in tile_pivot:
@@ -2421,6 +2475,44 @@ def build_wp_stage(
             new_pkgs[p] = rewrite_package(mpk, {mi: nb})
             rep.clipped.append((p.rsplit("/", 1)[-1], st["lods"], st["dropped"], st["tris"]))
 
+    # ---- synthetic ground: final heights (into the surrounding ground) and the
+    # template meshes filled with the strip
+    if cfg.synthetic_ground:
+        from .mesh_fill import fill_payload, strip_geom
+        from .synth import road_strip, sub_mesh
+
+        if filler_h is not None:
+            ground_ = lambda xy: filler_h(xy) + cfg.filler_below  # noqa: E731 - the stage terrain's height there
+            half_ = float(np.median(layout.widths)) / 2
+            synth_strips = [
+                road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, ground=ground_) for k_ in range(3)
+            ]
+        n_filled = 0
+        for key_, (road_p, terr_p, (r0, r1)) in synth_fill.items():
+            s0, s1 = r0 * 2.0, r1 * 2.0  # LOD0 rows are 2 m apart
+            for p_, part in ((road_p, "road"), (terr_p, "terrain")):
+                mpk = Package(fs.read(p_))
+                mi = mesh_export_index(mpk)
+                geoms = []
+                for k_, st_ in enumerate(synth_strips):
+                    stp = 2.0 * 2**k_
+                    a_, b_ = int(np.floor(s0 / stp)), int(np.ceil(s1 / stp))
+                    if part == "road":
+                        V_, T_, uv_ = sub_mesh(st_.road_v, st_.road_t, st_.road_uv, st_.road_row, a_, b_)
+                    else:
+                        V_, T_, uv_ = sub_mesh(st_.terrain_v, st_.terrain_t, st_.terrain_uv, st_.terrain_row, a_, b_)
+                    geoms.append(strip_geom(V_, T_, uv_, np.zeros(3)) if len(T_) else None)
+                try:
+                    nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), geoms)
+                except ValueError:  # a coarse LOD doesn't fit: the finest level only
+                    nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), [geoms[0], None, None])
+                new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
+                n_filled += 1
+        rep.checks.append(
+            f"synthetic ground: {n_filled} template meshes filled with the generated road and terrain"
+            + (" (terrain runs into the surrounding ground)" if filler_h is not None else "")
+        )
+
     # ---- baked collision
     progress(0.8, "building collision")
     out_meshes: list[W.MeshOut] = []
@@ -2441,8 +2533,6 @@ def build_wp_stage(
         # synthetic ground (first step of synthetic stages): the route's road and
         # terrain are generated along the new route; the level's track tiles and
         # backdrop give no collision, only their material and source fields
-        from .synth import road_strip
-
         from .drivecheck import material_names
 
         # one physical material per collision mesh: the host's most used road
@@ -2465,7 +2555,7 @@ def build_wp_stage(
             + ", ground "
             + (pm_name.get(terr_m.material_ref, "?") if terr_m else "none found")
         )
-        strip = road_strip(new_cl, half_road=float(np.median(layout.widths)) / 2, seed=0)
+        strip = synth_strips[0]  # the visible strip's finest level: the car drives on what is shown
         for ref, V, T in ((road_m, strip.road_v, strip.road_t), (terr_m, strip.terrain_v, strip.terrain_t)):
             if ref is None:
                 continue
