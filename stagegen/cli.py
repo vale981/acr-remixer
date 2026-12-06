@@ -127,6 +127,8 @@ def _own_name(a) -> str:
 
     m = re.match(r"[A-Z][a-z]+(?:[A-Z][a-z]+)?S\d+(.*)$", a.level)
     short = m.group(1) if m and m.group(1) else re.sub(r"\d", "", a.level)
+    if getattr(a, "synthetic_middle", 0):  # generated road: by seed and its length
+        return f"SGG{a.seed}L{int(a.synthetic_middle)}{short}"
     if getattr(a, "code", None):
         return f"SGC{_code_tag(a)}{short}"
     if getattr(a, "sequence", None):
@@ -186,6 +188,57 @@ def _out_dir(a) -> str:
     return os.path.join(
         a.out, f"{lv}_seed{a.seed}_{int(a.length)}m" + (f"_x{uses}" if uses > 1 else "") + _piece_tag(a, "_p")
     )
+
+
+def _synthetic_middle(a, best):
+    """Start piece, a generated road of a.synthetic_middle m, finish piece:
+    the finish piece's state gets a new rigid transform (turned about its
+    entry and moved to the generated road's end), the layout is the three
+    together with pacenotes generated from the new road. Returns (layout,
+    join shears per state: none, the joins are exact)."""
+    import numpy as np
+
+    from .build.synth import generate_middle
+    from .geometry import arclength
+    from .layout import Layout
+    from .model import Pacenote, Piece
+    from .pacenotes import generate
+
+    states = list(reversed(list(best.chain())))
+    if len(states) != 2:
+        raise ValueError("synthetic middle: a start and a finish piece expected")
+    st0, st1 = states
+    A = np.asarray(st0.piece.points, np.float64)
+    B = np.asarray(st1.piece.points, np.float64)
+
+    def dir_at(P, end):
+        d = P[-1] - P[-4] if end else P[3] - P[0]
+        return float(np.arctan2(d[1], d[0])), float(d[2] / max(np.linalg.norm(d[:2]), 1e-9))
+
+    h0, g0 = dir_at(A, True)
+    h1, g1 = dir_at(B, False)
+    mid = generate_middle(A[-1], h0, g0, a.synthetic_middle, seed=a.seed, avoid=A, end_grade=g1)
+    he, _ = dir_at(mid, True)
+    dyaw = he - h1
+    c, s = np.cos(dyaw), np.sin(dyaw)
+    Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    entry = B[0].copy()
+    B2 = (B - entry) @ Rz.T + mid[-1]
+    st1.piece.points = B2
+    st1.piece.translation = (np.asarray(st1.piece.translation, np.float64) - entry) @ Rz.T + mid[-1]
+    st1.piece.yaw = float(st1.piece.yaw) + dyaw
+    w = float(np.median(np.asarray(st0.piece.widths)))
+    conn = Piece("connector", mid, np.full(len(mid), w))
+    pieces = [st0.piece, conn, st1.piece]
+    cl = np.vstack([A, mid[1:], B2[1:]])
+    widths = np.concatenate([np.asarray(st0.piece.widths), conn.widths[1:], np.asarray(st1.piece.widths)[1:]])
+    ranges, s0 = [], 0.0
+    for p in pieces:
+        L = float(arclength(np.asarray(p.points))[-1])
+        ranges.append((s0, s0 + L))
+        s0 += L
+    notes = [Pacenote(n.s, n.text, "generated") for n in generate(cl, 2.0)]
+    return Layout(pieces, cl, widths, notes, ranges), [[], []]
 
 
 def _build_wp(a, paks: str) -> int:
@@ -270,6 +323,9 @@ def _build_wp(a, paks: str) -> int:
 
         a.sequence = " ".join(_tok(*t) for t in seq)
         print(f"share code -> pieces {a.sequence}")
+    if getattr(a, "synthetic_middle", 0) and not getattr(a, "sequence", None):
+        # the level's first and last piece; the generated road goes in between
+        a.sequence = f"0-1 {len(cuts) - 2}-{len(cuts) - 1}"
     if getattr(a, "sequence", None):
         # a given piece sequence instead of the search (e.g. one hard piece many
         # times for practice): as many uses as the sequence needs
@@ -335,9 +391,13 @@ def _build_wp(a, paks: str) -> int:
     # is built; the pacenotes around smoothed joins are regenerated
     from .tiles import smooth_layout_points
 
-    shears, smoothed = smooth_layout_points(best, cfg)
-    regen = {k: reach + 40.0 for k, reach in smoothed.items()}
-    layout = build_layout(best, 2.0, regen)
+    if getattr(a, "synthetic_middle", 0):
+        layout, shears = _synthetic_middle(a, best)
+        regen = {}
+    else:
+        shears, smoothed = smooth_layout_points(best, cfg)
+        regen = {k: reach + 40.0 for k, reach in smoothed.items()}
+        layout = build_layout(best, 2.0, regen)
     n_sm = len(regen)
     if n_sm:
         print(f"smoothed {n_sm} join(s); pacenotes there regenerated from the new road")
@@ -346,8 +406,12 @@ def _build_wp(a, paks: str) -> int:
             f"note: {a.length / 1000:.1f} km is not achievable from {a.level}; using the closest: "
             f"{best.length / 1000:.2f} km"
         )
+    from .geometry import arclength
+
     order = " ".join(
-        ("" if p.segment_id.split("#")[0] == a.level else _short(p.segment_id.split("#")[0]) + ":")
+        f"[generated {float(arclength(p.points)[-1]):.0f} m]"
+        if p.segment_id is None
+        else ("" if p.segment_id.split("#")[0] == a.level else _short(p.segment_id.split("#")[0]) + ":")
         + p.segment_id.split("#")[1]
         + ("r" if p.reversed else "")
         for p in layout.pieces
@@ -372,7 +436,15 @@ def _build_wp(a, paks: str) -> int:
         mix=mix,
         mix_fps=[fingerprint(s.stage) for s in mix.sources[1:]] if mix is not None else (),
     )
-    print(f"share code: {share_code}")
+    if getattr(a, "synthetic_middle", 0):
+        # a share code describes pieces of the level only: not this stage
+        share_code = ""
+        print(
+            f"synthetic middle: {a.synthetic_middle:.0f} m generated between the start and finish pieces "
+            f"(seed {a.seed}); no share code (rebuild with the same --synthetic-middle and --seed)"
+        )
+    else:
+        print(f"share code: {share_code}")
     out = _out_dir(a)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "layout.json"), "w", encoding="utf-8") as f:
@@ -393,7 +465,9 @@ def _build_wp(a, paks: str) -> int:
     if not getattr(a, "override", False):
         # its own level and menu entry next to the original stage
         cfg.own_level = _own_name(a)
-        if getattr(a, "code", None):
+        if getattr(a, "synthetic_middle", 0):
+            kind = f"generated seed {a.seed}"
+        elif getattr(a, "code", None):
             kind = f"shared {_code_tag(a)}"
         elif getattr(a, "concat", False):
             kind = "one after the other"
@@ -417,7 +491,10 @@ def _build_wp(a, paks: str) -> int:
             "code": share_code,
             "mix": list(getattr(a, "mix", None) or []),
             "concat": bool(getattr(a, "concat", False)),
+            "synthetic_middle": float(getattr(a, "synthetic_middle", 0) or 0),
         }
+    if getattr(a, "synthetic_middle", 0):
+        cfg.synthetic_ground = True  # the middle has no tiles: everything along the route is generated
     if getattr(a, "no_forest", False):
         cfg.forest = "hide"
     if getattr(a, "no_grass", False):
@@ -771,6 +848,15 @@ def main(argv=None):
         metavar="PIECES",
         help="build exactly these pieces instead of searching, e.g. '0-1 7-11 7-11 7-11 18-19' "
         "(cut indices from `segments`; 'r' = backwards); repeats allowed",
+    )
+    b.add_argument(
+        "--synthetic-middle",
+        type=float,
+        default=0.0,
+        metavar="METRES",
+        help="experimental: the level's start and finish pieces with a generated road of this length in between "
+        "(straights and corners drawn by --seed, pacenotes from the new road; ground, collision and the visible "
+        "road generated)",
     )
     b.add_argument(
         "--code",

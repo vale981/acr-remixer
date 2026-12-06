@@ -1433,16 +1433,24 @@ def build_wp_stage(
         from .mesh_fill import capacity
         from .synth import cut_plan, ground_tiles, road_strip
 
-        half_ = float(np.median(layout.widths)) / 2
+        half_ = np.asarray(layout.widths, np.float64) / 2  # per point: variable width
         # wide: beyond the road the generated terrain runs into the surrounding
         # ground (the filler's height field, once known; heights don't change
         # the counts the plan depends on). Narrow, the backdrop's holes where
         # the original track tiles were showed sky under the strip.
         synth_strips = [road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_) for k_ in range(3)]
         cands = []
-        for (lay_, key_), _j in tile_pieces.items():
-            if lay_:
-                continue
+        # every track tile of the host can be a template (each has its actor in
+        # the level), not only those of the layout's pieces
+        gen0_ = f"/{srcs[0].stage.name}/GeneratedSplits/"
+        keys_ = set()
+        for x in fs.index:
+            m_ = (
+                re.search(rf"/SM_{re.escape(mprefix[0])}Track(\d\d)(\d\d)_Road_\d+\.uasset$", x) if gen0_ in x else None
+            )
+            if m_:
+                keys_.add(tile_key(0, (int(m_.group(1)), int(m_.group(2)))))
+        for key_ in sorted(keys_):
             k_src_, (ty_, tx_) = split_tile_key(key_)
             if k_src_:
                 continue
@@ -2131,6 +2139,15 @@ def build_wp_stage(
             bd_xform=(lambda U: U @ pieces[bd_piece].R.T + pieces[bd_piece].t) if bd_piece is not None else None,
             below=cfg.filler_below,
         )
+        if cfg.synthetic_ground:
+            # nothing of the original terrain's shape: the filler lies hidden
+            # under the generated ground everywhere, only writing the ground
+            # colours (runtime virtual texture); with the original's height
+            # field it rose as brown slabs beside a generated middle stretch
+            from .synth import ground_field
+
+            synth_field_ = ground_field(new_cl)
+            filler_h = lambda xy: synth_field_(xy) - cfg.filler_below  # noqa: E731
         # the filler is coarse (triangles up to ~100 m): a triangle can span a
         # dip with its corners on both slopes and its face above the road
         # between them (seen as a smooth green hill over the road): such
@@ -2513,7 +2530,7 @@ def build_wp_stage(
             synth_H = lambda xy: filler_h(xy) + cfg.filler_below  # noqa: E731
         else:
             synth_H = ground_field(new_cl)
-        half_ = float(np.median(layout.widths)) / 2
+        half_ = np.asarray(layout.widths, np.float64) / 2  # per point: variable width
         synth_strips = [
             road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, ground=synth_H) for k_ in range(3)
         ]

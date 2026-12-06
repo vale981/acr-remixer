@@ -31,6 +31,92 @@ class Strip:
     terrain_row: np.ndarray | None = None
 
 
+# pacenote severity -> corner radius range (m): 1 slowest (plus hairpins), 6 fastest
+SEVERITY_RADIUS = {
+    1: (14.0, 25.0),
+    2: (25.0, 40.0),
+    3: (40.0, 60.0),
+    4: (60.0, 100.0),
+    5: (100.0, 160.0),
+    6: (160.0, 280.0),
+}
+DEFAULT_MIX = {1: 0.08, 2: 0.14, 3: 0.22, 4: 0.24, 5: 0.18, 6: 0.14}
+
+
+def _curvature_plan(length: float, rng, mix: dict, ds: float):
+    """Curvature along the road (1/m, + = left) every ds m: straights and
+    corners in turn, each corner with linear entry and exit ramps (clothoids)
+    and a constant middle; the severity from `mix` sets its radius."""
+    sev = np.array(sorted(mix))
+    p = np.array([mix[k] for k in sev], float)
+    p /= p.sum()
+    k_out = []
+    last_dir = 1
+    while len(k_out) * ds < length:
+        k_out += [0.0] * int(rng.uniform(25.0, 160.0) / ds)  # straight
+        s_ = int(rng.choice(sev, p=p))
+        r = rng.uniform(*SEVERITY_RADIUS[s_])
+        ang = np.radians(rng.uniform(25.0, 100.0) if s_ > 2 else rng.uniform(60.0, 170.0))
+        d = -last_dir if rng.random() < 0.7 else last_dir  # mostly alternating
+        last_dir = d
+        arc = r * ang
+        ramp = min(max(0.25 * arc, 10.0), 60.0)
+        n_r, n_c = max(int(ramp / ds), 1), max(int((arc - ramp) / ds), 1)  # ramps turn half as much each
+        k_out += list(np.linspace(0.0, d / r, n_r)) + [d / r] * n_c + list(np.linspace(d / r, 0.0, n_r))
+    return np.array(k_out[: int(length / ds)])
+
+
+def generate_middle(
+    p0: np.ndarray,
+    heading0: float,
+    grade0: float,
+    length: float,
+    seed: int = 0,
+    mix: dict | None = None,
+    avoid: np.ndarray | None = None,
+    end_grade: float = 0.0,
+    clearance: float = 70.0,
+    tries: int = 200,
+) -> np.ndarray:
+    """A generated road from p0 (3,) heading heading0 (rad, x axis = 0) and
+    grade grade0: about `length` m of straights and corners (see
+    _curvature_plan), its height a smooth, grade-limited profile ending at
+    end_grade. Layouts that come within `clearance` m of themselves (or of
+    the points `avoid`) are rejected and drawn again. Returns (N, 3) every 2 m."""
+    from scipy.ndimage import gaussian_filter1d
+    from scipy.spatial import cKDTree
+
+    ds = 2.0
+    mix = mix or DEFAULT_MIX
+    for k in range(tries):
+        rng = np.random.default_rng(seed * 1000 + k)
+        kap = _curvature_plan(length, rng, mix, ds)
+        h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]
+        xy = p0[:2] + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
+        g = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
+        g = np.clip(g / max(np.abs(g).max(), 1e-9) * 0.09, -0.09, 0.09)
+        n = len(g)
+        w0 = np.clip(1.0 - np.arange(n) * ds / 80.0, 0.0, 1.0)  # starts with the incoming grade
+        w1 = np.clip(1.0 - (n - 1 - np.arange(n)) * ds / 80.0, 0.0, 1.0)  # ends with the outgoing one
+        g = g * (1 - w0) * (1 - w1) + grade0 * w0 + end_grade * w1
+        z = p0[2] + np.r_[0.0, np.cumsum(g[:-1] * ds)]
+        P = np.c_[xy, z]
+        # clearance from itself (points more than 3 clearances apart along the road)
+        tree = cKDTree(P[:, :2])
+        pairs = tree.query_pairs(clearance, output_type="ndarray")
+        if len(pairs) and (np.abs(pairs[:, 0] - pairs[:, 1]) * ds > 3 * clearance).any():
+            continue
+        if avoid is not None and len(avoid):
+            # not near where they meet: the end of `avoid` touches the start
+            n_skip = int(3 * clearance / ds)
+            av = np.asarray(avoid)[: max(len(avoid) - n_skip, 1), :2]
+            d_, _ = cKDTree(av).query(P[n_skip:, :2])
+            if len(d_) and d_.min() < clearance:
+                continue
+        return P
+    raise ValueError(f"no generated road of {length:.0f} m kept clear of itself in {tries} tries")
+
+
 def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0):
     """Height of the surrounding ground, H(xy (N, 2)) -> z (N,) in metres: at
     the road's height near the route (smoothly averaged), rising further out
@@ -229,6 +315,7 @@ def road_strip(
     `extend` m straight past both ends (the start and finish areas reach beyond
     the route's ends)."""
     cl = np.asarray(cl, np.float64)
+    cl_in = cl  # before the extension: the per-point widths refer to it
     if extend > 0:
         a = cl[0] - cl[min(5, len(cl) - 1)]
         b = cl[-1] - cl[max(-6, -len(cl))]
@@ -240,6 +327,19 @@ def road_strip(
     t = np.gradient(C[:, :2], axis=0)
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
     n = np.c_[-t[:, 1], t[:, 0]]  # left
+    # road half width: one value, or one per point of the given centreline
+    # (variable width): the cross-section is laid out for the median and each
+    # row's road scaled to its own width at the end (the vertex counts stay)
+    hw = np.atleast_1d(np.asarray(half_road, np.float64))
+    half_road = float(np.median(hw))
+    if hw.size > 1:
+        s_in = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.asarray(cl_in)[:, :2], axis=0), axis=1))]
+        s_rows = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))] - (
+            extend if extend > 0 else 0
+        )
+        hw_rows = np.interp(s_rows, s_in, hw[: len(s_in)] if len(hw) >= len(s_in) else np.resize(hw, len(s_in)))
+    else:
+        hw_rows = np.full(len(C), half_road)
     lat, dz = profile(half_road, reach)
     R = _turn_radius(C)
     # inside of a corner: offsets beyond the road shrink to <= 0.7 R (no folding)
@@ -264,7 +364,11 @@ def road_strip(
     k = np.ones(9) / 9
     noise = np.apply_along_axis(lambda v: np.convolve(v, k, mode="same"), 0, noise) * 1.5
     noise *= np.clip((np.abs(lat) - (half_road + 3.0)) / 25.0, 0.0, 1.0)[None, :]
-    P = C[:, None, :2] + n[:, None, :] * L[:, :, None]
+    # each row's own road width: the road columns scaled, everything outside
+    # them shifted by the difference (heights and UVs keep the median layout)
+    scale_ = (hw_rows / half_road)[:, None]
+    Lw = np.where(np.abs(L) <= half_road + 1e-6, L * scale_, L + np.sign(L) * (hw_rows - half_road)[:, None])
+    P = C[:, None, :2] + n[:, None, :] * Lw[:, :, None]
     # heights from the actual distance to the road (compressed offsets near
     # another stretch must not squeeze the bank's rise into a wall)
     lat_s = np.sort(lat)

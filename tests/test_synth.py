@@ -51,3 +51,15 @@ def test_tight_corner_does_not_fold_the_road():
     cl = np.vstack([lead[:-1], hair, out[1:]])
     st = road_strip(cl)
     assert flipped(st.road_v, st.road_t) == 0
+
+
+def test_variable_road_width():
+    from scipy.spatial import cKDTree
+
+    s = np.linspace(0, 600, 301)
+    cl = np.c_[s, np.zeros_like(s), 100 + 0 * s]  # straight: distances are exact
+    hw = 3.0 + 1.0 * (s > 300)  # 6 m wide, then 8 m
+    st = road_strip(cl, half_road=hw, extend=0)
+    d, i = cKDTree(cl[:, :2]).query(st.road_v[:, :2])
+    assert abs(d[cl[i, 0] < 280].max() - 3.0) < 0.05
+    assert abs(d[cl[i, 0] > 320].max() - 4.0) < 0.05
