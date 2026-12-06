@@ -1416,6 +1416,9 @@ def build_wp_stage(
             if int(kk) in surf:  # only where the piece's terrain is
                 dd, _ = surf[int(kk)][0].query(NW[m_, :2], distance_upper_bound=15.0)
                 keep[np.flatnonzero(m_)] &= np.isfinite(dd)
+        if synth_mid_tree is not None and keep.any():  # the pieces' own trees keep off the generated road
+            d_m, _ = synth_mid_tree.query(NW[keep, :2])
+            keep[np.flatnonzero(keep)[d_m < 6.0]] = False
         if plant and layer == 0 and synth_slots["P"] is not None and (~keep).any():
             # a generated stretch: trees that fit no piece go to its free slots
             i0 = synth_slots["next"]
@@ -1444,6 +1447,11 @@ def build_wp_stage(
     synth_ground: dict = {}  # tile key -> (road mesh path, terrain mesh path, ground grid tile)
     synth_H = None  # the surrounding ground's height field
     synth_slots = {"P": None, "yaw": None, "next": 0}  # tree positions along a generated stretch
+    synth_mid_tree = None  # the generated stretch of the route (props and trees keep off it)
+    if cfg.synthetic_ground and cfg.synthetic_range:
+        _s = arclength(new_cl)
+        _m = (_s >= cfg.synthetic_range[0] + 5.0) & (_s <= cfg.synthetic_range[1] - 5.0)
+        synth_mid_tree = cKDTree(new_cl[_m, :2]) if _m.any() else None
     if cfg.synthetic_ground and cfg.synthetic_range:
         from scipy.interpolate import LinearNDInterpolator
         from scipy.stats import qmc
@@ -1748,6 +1756,11 @@ def build_wp_stage(
             if k >= 0 and lat_ok(s, d, cfg.prop_lateral) and owns(k, p_m[None])[0]:
                 loc, rot = rigid(k, p_m, c.rot)
                 loc[2] += seam_dz(k, loc[None])[0]
+                if synth_mid_tree is not None and synth_mid_tree.query(loc[:2])[0] < 12.0:
+                    # a start/finish piece's prop reaching onto the generated road
+                    # (Bollene: a house of the start village stood on it)
+                    put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
+                    continue
                 put(c, loc, rot, kind)
 
         # PCG forest (HISM trees on PCGPartitionActors, positions relative to the
@@ -2671,12 +2684,25 @@ def build_wp_stage(
         for m in track_ms:
             use[m.material_ref] += len(m.indices) // 3
 
-        def pick(words):
-            refs = [r for r, _ in use.most_common() if re.search(words, pm_name.get(r, ""), re.I)]
-            return next((m for m in track_ms if refs and m.material_ref == refs[0]), None)
+        # what lies under the host's own route line is its road surface, what
+        # lies 8-40 m beside it its ground (by name, Vargasen's snow banks
+        # passed for the road and Bollene's gravel verges for its tarmac)
+        rt_tree = cKDTree(src.points[:, :2])
+        on_road, beside = collections.Counter(), collections.Counter()
+        for m in track_ms:
+            Um = m.vertices[:, [0, 2, 1]]
+            cen_ = Um[m.indices.reshape(-1, 3)].mean(1)
+            d_, _ = rt_tree.query(cen_[:, :2])
+            on_road[m.material_ref] += int((d_ < 1.5).sum())
+            beside[m.material_ref] += int(((d_ > 8.0) & (d_ < 40.0)).sum())
 
-        road_m = pick(r"Gravel|Tarmac|Asphalt|Snow|Ice")
-        terr_m = pick(r"Grass|Dirt|Soil|Mud|Forest|Sand|Earth") or road_m
+        def first(counter):
+            r_ = next((r for r, c in counter.most_common() if c > 0), None)
+            return next((m for m in track_ms if m.material_ref == r_), None)
+
+        road_m = first(on_road)
+        beside_ = collections.Counter({r: c for r, c in beside.items() if not road_m or r != road_m.material_ref})
+        terr_m = first(beside_) or road_m
         rep.checks.append(
             "synthetic ground: road surface "
             + (pm_name.get(road_m.material_ref, "?") if road_m else "none found")
@@ -2831,6 +2857,12 @@ def build_wp_stage(
                 if pc.shears and not re.search(rb"Terrain\d{4}", m.soft_sub):  # backdrop: rigid like its mesh
                     V = warp(int(kk), V)
                 V[:, 2] += seam_dz(int(kk), V)
+                if (
+                    synth_mid_tree is not None
+                    and not re.search(rb"Track\d{4}|Terrain\d{4}", m.soft_sub)
+                    and synth_mid_tree.query(V[:, :2])[0].min() < 12.0
+                ):
+                    continue  # a start/finish prop reaching onto the generated road (its actor is parked)
                 V = V[:, [0, 2, 1]]
                 out_meshes.append(
                     W.MeshOut(
