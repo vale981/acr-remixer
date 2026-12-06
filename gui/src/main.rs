@@ -107,6 +107,8 @@ struct Prefs {
     /// generated road: mean width (m; 0 = the stage's own) and its variation (fraction)
     gen_width: f32,
     gen_width_var: f32,
+    /// generated road written as pacenotes (`--pacenotes`; empty: from the corner mix)
+    gen_notes: String,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -161,6 +163,7 @@ impl Default for Prefs {
             gen_fast: 32.0,
             gen_width: 0.0,
             gen_width_var: 0.15,
+            gen_notes: String::new(),
             forest: true,
             grass: true,
             foliage: true,
@@ -287,6 +290,14 @@ fn seq_tag(s: &str) -> String {
     fnv_tag(&norm_sequence(s))
 }
 
+/// Pacenotes as the backend tags them: lower case, single spaces.
+fn norm_notes(s: &str) -> String {
+    s.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A share code without whitespace (as the backend tags it).
 fn norm_code(code: &str) -> String {
     code.split_whitespace().collect()
@@ -314,6 +325,14 @@ fn build_dir(p: &Prefs, seed: u32) -> PathBuf {
     let base = PathBuf::from(&p.out_dir);
     if !p.code.trim().is_empty() {
         return base.join(format!("{}_code{}", p.stage, fnv_tag(&norm_code(&p.code))));
+    }
+    if p.generated && !p.gen_notes.trim().is_empty() {
+        // = backend _out_dir for --pacenotes
+        return base.join(format!(
+            "{}_notes{}",
+            p.stage,
+            fnv_tag(&norm_notes(&p.gen_notes))
+        ));
     }
     if p.generated {
         // = backend _out_dir for --synthetic-middle
@@ -1373,6 +1392,10 @@ impl App {
                 args.push("--road-width".into());
                 args.push(format!("{:.1}", p.gen_width));
             }
+            if !p.gen_notes.trim().is_empty() {
+                args.push("--pacenotes".into());
+                args.push(norm_notes(&p.gen_notes));
+            }
         } else {
             for m in &p.mix {
                 args.push("--mix".into());
@@ -1984,6 +2007,19 @@ impl eframe::App for App {
                     );
                     ui.checkbox(&mut p.generated, "Generate the road between start and finish");
                     ui.add_enabled_ui(p.generated, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Pacenotes");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut p.gen_notes)
+                                    .hint_text("e.g. L4 long into R2 tightens 100 crest R5 (empty: random)")
+                                    .desired_width(320.0),
+                            )
+                            .on_hover_text(
+                                "Write the road: L/R 1-6, long, short, tightens, opens, into, \
+                                 straights in metres, crest, dip. Empty: corners from the mix below \
+                                 and Length.",
+                            );
+                        });
                         ui.add(egui::Slider::new(&mut p.gen_slow, 0.0..=100.0).text("slow corners (1-2)"));
                         ui.add(egui::Slider::new(&mut p.gen_medium, 0.0..=100.0).text("medium corners (3-4)"));
                         ui.add(egui::Slider::new(&mut p.gen_fast, 0.0..=100.0).text("fast corners (5-6)"));
@@ -2486,6 +2522,21 @@ mod tests {
         append_piece_to_sequence, build_dir, code_levels, forward_pipe_lines, norm_code,
         parse_source_preview, short_level, Prefs, SourcePiece,
     };
+
+    #[test]
+    fn generated_road_build_dirs_match_the_backend() {
+        let mut p = Prefs {
+            out_dir: "out".into(),
+            stage: "WalesS4HafrenSouth".into(),
+            generated: true,
+            length_m: 3000.0,
+            ..Prefs::default()
+        };
+        // backend _out_dir: <level>_gen<seed>L<length>, <level>_notes<fnv of the normalised notes>
+        assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_gen1L3000"));
+        p.gen_notes = " L4  Long into R2 ".into();
+        assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_notes67CC6FBB"));
+    }
 
     #[test]
     fn short_level_names() {
