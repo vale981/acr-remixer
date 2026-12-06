@@ -110,6 +110,9 @@ class WPConfig:
     synthetic_range: tuple = ()
     # synthetic ground: the 2 km grid tiles of surrounding ground (off: only the road's strip)
     synthetic_surroundings: bool = True
+    # experimental: the generated stretch shows real road, bent onto it (the host's
+    # road tiles after the start piece; collision stays the generated strip)
+    synthetic_bend: bool = False
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1450,6 +1453,7 @@ def build_wp_stage(
     synth_H = None  # the surrounding ground's height field
     synth_slots = {"P": None, "yaw": None, "next": 0}  # tree positions along a generated stretch
     synth_mid_tree = None  # the generated stretch of the route (props and trees keep off it)
+    synth_bend: dict = {}  # "map": Bend, "range": (start, end) on the new route, "keys": bent tiles
     if cfg.synthetic_ground and cfg.synthetic_range:
         _s = arclength(new_cl)
         _m = (_s >= cfg.synthetic_range[0] + 5.0) & (_s <= cfg.synthetic_range[1] - 5.0)
@@ -1488,6 +1492,21 @@ def build_wp_stage(
         # the counts the plan depends on). Narrow, the backdrop's holes where
         # the original track tiles were showed sky under the strip.
         synth_strips = [road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_) for k_ in range(3)]
+        # bent real road on the generated stretch: the host's road after the
+        # start piece, as long as the stretch (its tiles stay where they are and
+        # their road meshes are bent; they are not templates)
+        if cfg.synthetic_bend and cfg.synthetic_range:
+            from .synth import Bend
+
+            a_s, b_s = cfg.synthetic_range
+            s_a = float(pieces[0].sb)
+            s_b = min(s_a + (b_s - a_s), float(pieces[-1].sa) - 5.0)
+            if s_b > s_a + 50.0:
+                half_med = float(np.median(layout.widths)) / 2
+                synth_bend["map"] = Bend(src.points, source_station, s_a, s_b, new_cl, a_s, lim=half_med + 1.5)
+                synth_bend["range"] = (a_s, a_s + (s_b - s_a))
+                pts_ = src.points[(source_station >= s_a) & (source_station <= s_b)]
+                synth_bend["keys"] = {tuple(k_) for k_ in grid.of(pts_[:, :2])}
         cands = []
         # every track tile of the host can be a template (each has its actor in
         # the level), not only those of the layout's pieces
@@ -1501,7 +1520,7 @@ def build_wp_stage(
                 keys_.add(tile_key(0, (int(m_.group(1)), int(m_.group(2)))))
         for key_ in sorted(keys_):
             k_src_, (ty_, tx_) = split_tile_key(key_)
-            if k_src_:
+            if k_src_ or key_ in synth_bend.get("keys", ()):
                 continue
             gen_ = f"/{srcs[0].stage.name}/GeneratedSplits/"
             stem_ = f"SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_"
@@ -1694,6 +1713,8 @@ def build_wp_stage(
                 key = tile_key(pkg_src[path], (int(m.group(1)), int(m.group(2))))
                 tile_pivot[key] = c.loc.copy()
                 if cfg.synthetic_ground:  # templates at the origin (mesh = world), the rest underground
+                    if layer == 0 and key in synth_bend.get("keys", ()):
+                        continue  # bent in place (its meshes)
                     if layer == 0 and (key in synth_fill or key in synth_ground):
                         put(c, np.zeros(3), np.zeros(3), "synthetic ground tile")
                     else:
@@ -2613,6 +2634,36 @@ def build_wp_stage(
         if n_emptied:
             rep.checks.append(f"synthetic ground: {n_emptied} other meshes of template tiles emptied")
         n_filled = 0
+        # real road bent onto the generated stretch: each bent tile's road meshes
+        # warped in place (their material and masks match their UVs), anything
+        # outside the stretch or beyond the verge hidden; their other meshes empty
+        n_bent = 0
+        for key_ in synth_bend.get("keys", ()):
+            if key_ not in tile_pivot:
+                continue
+            _k, (ty_, tx_) = split_tile_key(key_)
+            gen_ = f"/{srcs[0].stage.name}/GeneratedSplits/"
+            stem_ = f"SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_"
+            pv_ = tile_pivot[key_]
+            bend_ = synth_bend["map"]
+            for p_ in [
+                x for x in fs.index if gen_ in x and x.rsplit("/", 1)[-1].startswith(stem_) and x.endswith(".uasset")
+            ]:
+                mpk = Package(fs.read(p_))
+                mi = mesh_export_index(mpk)
+                b_ = mpk.export_bytes(mpk.exports[mi])
+                if "_Road_" not in p_:
+                    new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
+                    continue
+                nb, _ = clip_mesh_payload(b_, lambda cen, pv_=pv_, bend_=bend_: bend_((cen + pv_) / 100)[1])
+                nb, _ = warp_payload(nb, lambda P, pv_=pv_, bend_=bend_: bend_((P + pv_) / 100)[0] * 100 - pv_)
+                new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
+                n_bent += 1
+        if synth_bend:
+            rep.checks.append(
+                f"synthetic ground: real road bent onto {synth_bend['range'][1] - synth_bend['range'][0]:.0f} m "
+                f"of the generated stretch ({n_bent} road meshes of {len(synth_bend['keys'])} tiles)"
+            )
         for key_, (road_p, terr_p, (V_g, T_g, uv_g)) in synth_ground.items():
             for p_ in (road_p, terr_p):
                 mpk = Package(fs.read(p_))
@@ -2639,7 +2690,12 @@ def build_wp_stage(
                     stp = 2.0 * 2**k_
                     a_, b_ = int(np.floor(s0 / stp)), int(np.ceil(s1 / stp))
                     if part == "road":
-                        V_, T_, uv_ = sub_mesh(st_.road_v, st_.road_t, st_.road_uv, st_.road_row, a_, b_)
+                        T_all, rows_ = st_.road_t, st_.road_row
+                        if "range" in synth_bend:  # bent real road shows there instead
+                            s_row = rows_ * stp - 40.0  # the strip starts 40 m before the route
+                            off_ = (s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1])
+                            T_all, rows_ = T_all[~off_], rows_[~off_]
+                        V_, T_, uv_ = sub_mesh(st_.road_v, T_all, st_.road_uv, rows_, a_, b_)
                     else:
                         V_, T_, uv_ = sub_mesh(st_.terrain_v, st_.terrain_t, st_.terrain_uv, st_.terrain_row, a_, b_)
                     geoms.append(strip_geom(V_, T_, uv_, np.zeros(3)) if len(T_) else None)

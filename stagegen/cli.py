@@ -515,6 +515,7 @@ def _build_wp(a, paks: str) -> int:
     if getattr(a, "synthetic_middle", 0):
         cfg.synthetic_ground = True  # the middle has no tiles: everything along the route is generated
         cfg.synthetic_range = tuple(float(v) for v in layout.piece_ranges[1])
+        cfg.synthetic_bend = True  # real road bent onto it (--cfg synthetic_bend=false: the plain generated road)
     if getattr(a, "no_forest", False):
         cfg.forest = "hide"
     if getattr(a, "no_grass", False):

@@ -310,6 +310,49 @@ def coarse(V: np.ndarray, uv: np.ndarray, n_side: int, k: int):
     return V[sel], np.array(T), uv[sel]
 
 
+class Bend:
+    """Bends real road onto a generated one: a point of the source road given
+    as (distance along the source route s, lateral offset l, height above it)
+    goes to the same values on the generated road. Source distances
+    [s_a, s_b] land on the new route from new_a on."""
+
+    def __init__(self, src_pts, src_s, s_a, s_b, new_cl, new_a, lim):
+        from scipy.spatial import cKDTree
+
+        s = np.arange(max(s_a - 20.0, src_s[0]), min(s_b + 20.0, src_s[-1]), 1.0)
+        self.C = np.c_[[np.interp(s, src_s, src_pts[:, k]) for k in range(3)]].T
+        self.s = s
+        t = np.gradient(self.C[:, :2], axis=0)
+        self.t = t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+        self.tree = cKDTree(self.C[:, :2])
+        self.s_a, self.s_b, self.lim = s_a, s_b, lim
+        self.new = np.asarray(new_cl, np.float64)
+        self.new_s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(self.new[:, :2], axis=0), axis=1))]
+        tn = np.gradient(self.new[:, :2], axis=0)
+        self.new_t = tn / np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-9)
+        self.new_a = new_a
+
+    def __call__(self, P):
+        """World points (N, 3) m -> (new points (N, 3), inside (N,) bool)."""
+        P = np.atleast_2d(np.asarray(P, np.float64))
+        _, i = self.tree.query(P[:, :2])
+        d = P[:, :2] - self.C[i, :2]
+        n = np.c_[-self.t[i, 1], self.t[i, 0]]
+        s = self.s[i] + (d * self.t[i]).sum(1)
+        lat = (d * n).sum(1)
+        dz = P[:, 2] - self.C[i, 2]
+        inside = (s >= self.s_a) & (s <= self.s_b) & (np.abs(lat) <= self.lim)
+        sn = np.clip(self.new_a + (s - self.s_a), 0.0, self.new_s[-1])
+        cx = np.interp(sn, self.new_s, self.new[:, 0])
+        cy = np.interp(sn, self.new_s, self.new[:, 1])
+        cz = np.interp(sn, self.new_s, self.new[:, 2])
+        tx = np.interp(sn, self.new_s, self.new_t[:, 0])
+        ty = np.interp(sn, self.new_s, self.new_t[:, 1])
+        nrm = np.hypot(tx, ty)
+        tx, ty = tx / nrm, ty / nrm
+        return np.c_[cx - ty * lat, cy + tx * lat, cz + dz], inside
+
+
 def sub_mesh(V, T, uv, rows, r0: int, r1: int):
     """The triangles of cross-section rows [r0, r1), with their own vertices."""
     sel = (rows >= r0) & (rows < r1)

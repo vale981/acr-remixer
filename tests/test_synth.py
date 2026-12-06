@@ -90,3 +90,19 @@ def test_pacenotes_in_stage_out():
     got = [t.replace("Into ", "").split()[0] for t in turns]
     assert got == want, calls
     assert "Crest" in calls
+
+
+def test_bend_maps_road_onto_the_generated_route():
+    from stagegen.build.synth import Bend
+
+    s = np.arange(0, 501, 1.0)
+    src = np.c_[s, np.zeros_like(s), 100 + 0.02 * s]  # straight source road, rising
+    new = np.c_[200 * np.sin(s / 200), 200 - 200 * np.cos(s / 200), 50 + 0 * s]  # an arc
+    b = Bend(src, s, 100.0, 300.0, new, 50.0, lim=6.0)
+    P, inside = b(np.array([[150.0, 2.0, 100 + 3 + 0.1], [400.0, 0.0, 108.0], [150.0, 9.0, 103.0]]))
+    assert inside.tolist() == [True, False, False]  # outside the stretch / too far out
+    # s=150 on the source -> 100 m along the new arc, 2 m to the left, 0.1 m above the road
+    sn = 50.0 + 50.0
+    c = np.array([200 * np.sin(sn / 200), 200 - 200 * np.cos(sn / 200)])
+    assert abs(np.linalg.norm(P[0, :2] - c) - 2.0) < 0.05
+    assert abs(P[0, 2] - 50.1) < 0.05
