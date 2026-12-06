@@ -176,6 +176,8 @@ def _out_dir(a) -> str:
         return os.path.join(a.out, f"{a.level}_seed{a.seed}")
     if getattr(a, "code", None):
         return os.path.join(a.out, f"{a.level}_code{_code_tag(a)}")
+    if getattr(a, "synthetic_middle", 0):  # a generated road (the GUI's build_dir does the same)
+        return os.path.join(a.out, f"{a.level}_gen{a.seed}L{int(a.synthetic_middle)}")
     # mixed stages: every level in the name (the GUI's build_dir does the same)
     lv = "+".join([a.level, *(getattr(a, "mix", None) or [])])
     if getattr(a, "concat", False):

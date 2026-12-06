@@ -97,6 +97,16 @@ struct Prefs {
     mix: Vec<String>,
     /// with `mix`: every stage whole, one after the other (`--concat`)
     concat: bool,
+    /// experimental: the stage's start and finish with a generated road of
+    /// `length_m` in between (`--synthetic-middle`)
+    generated: bool,
+    /// generated road: shares of slow (1-2), medium (3-4) and fast (5-6) corners
+    gen_slow: f32,
+    gen_medium: f32,
+    gen_fast: f32,
+    /// generated road: mean width (m; 0 = the stage's own) and its variation (fraction)
+    gen_width: f32,
+    gen_width_var: f32,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -145,6 +155,12 @@ impl Default for Prefs {
             code: String::new(),
             mix: Vec::new(),
             concat: false,
+            generated: false,
+            gen_slow: 22.0,
+            gen_medium: 46.0,
+            gen_fast: 32.0,
+            gen_width: 0.0,
+            gen_width_var: 0.15,
             forest: true,
             grass: true,
             foliage: true,
@@ -298,6 +314,10 @@ fn build_dir(p: &Prefs, seed: u32) -> PathBuf {
     let base = PathBuf::from(&p.out_dir);
     if !p.code.trim().is_empty() {
         return base.join(format!("{}_code{}", p.stage, fnv_tag(&norm_code(&p.code))));
+    }
+    if p.generated {
+        // = backend _out_dir for --synthetic-middle
+        return base.join(format!("{}_gen{}L{:.0}", p.stage, seed, p.length_m));
     }
     // = backend _out_dir: mixed stages carry every level in the name
     let lv = std::iter::once(p.stage.as_str())
@@ -1336,6 +1356,23 @@ impl App {
             // the code fixes level, pieces and foliage (the backend ignores the rest)
             args.push("--code".into());
             args.push(norm_code(&p.code));
+        } else if p.generated {
+            // the stage's start and finish with a generated road in between
+            args.extend([
+                "--synthetic-middle".to_string(),
+                format!("{:.0}", p.length_m),
+                "--corners".into(),
+                format!(
+                    "slow:{:.0},medium:{:.0},fast:{:.0}",
+                    p.gen_slow, p.gen_medium, p.gen_fast
+                ),
+                "--road-width-var".into(),
+                format!("{:.2}", p.gen_width_var),
+            ]);
+            if p.gen_width > 0.0 {
+                args.push("--road-width".into());
+                args.push(format!("{:.1}", p.gen_width));
+            }
         } else {
             for m in &p.mix {
                 args.push("--mix".into());
@@ -1930,6 +1967,39 @@ impl eframe::App for App {
                                 "No search: the stage above, then each ticked stage in that order, \
                                  joined where the roads meet most gently (Length and Seed are not used)",
                             );
+                    });
+                });
+                egui::CollapsingHeader::new(if p.generated {
+                    "Generated road (on)"
+                } else {
+                    "Generated road"
+                })
+                .id_salt("generated")
+                .default_open(p.generated)
+                .show(ui, |ui| {
+                    ui.small(
+                        "Experimental: the stage above gives the start, the finish, the surface \
+                         and the trees; the road in between (Length) is generated: corners, \
+                         pacenotes, ground and trees along it. Mixed stages are not used then.",
+                    );
+                    ui.checkbox(&mut p.generated, "Generate the road between start and finish");
+                    ui.add_enabled_ui(p.generated, |ui| {
+                        ui.add(egui::Slider::new(&mut p.gen_slow, 0.0..=100.0).text("slow corners (1-2)"));
+                        ui.add(egui::Slider::new(&mut p.gen_medium, 0.0..=100.0).text("medium corners (3-4)"));
+                        ui.add(egui::Slider::new(&mut p.gen_fast, 0.0..=100.0).text("fast corners (5-6)"));
+                        if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
+                            p.gen_medium = 1.0;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Road width");
+                            ui.add(egui::DragValue::new(&mut p.gen_width).range(0.0..=12.0).speed(0.1).suffix(" m"))
+                                .on_hover_text("0: the stage's own width");
+                            ui.add(
+                                egui::Slider::new(&mut p.gen_width_var, 0.0..=0.4)
+                                    .text("varies")
+                                    .custom_formatter(|v, _| format!("±{:.0} %", v * 100.0)),
+                            );
+                        });
                     });
                 });
                 if ui.button("List pieces / inspect stock map")
