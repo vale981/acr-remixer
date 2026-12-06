@@ -113,6 +113,8 @@ class WPConfig:
     # experimental: the generated stretch shows real road, bent onto it (the host's
     # road tiles after the start piece; collision stays the generated strip)
     synthetic_bend: bool = False
+    # synthetic stages with bent road: its width in m (median; 0: the stage's own)
+    synthetic_road_width: float = 0.0
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1529,12 +1531,14 @@ def build_wp_stage(
                     out = np.where(s >= s_fin_new, s_fin_src + (s - s_fin_new), out)
                     return np.where((out >= source_station[0]) & (out <= source_station[-1]), out, np.nan)
 
-                def synth_section(s_rows, lat, sec_=sec_, to_src=to_src):
+                bend_ = synth_bend["map"]
+
+                def synth_section(s_rows, lat, sec_=sec_, to_src=to_src, bend_=bend_):
                     ss = np.broadcast_to(to_src(s_rows)[:, None], np.shape(lat))
                     D = np.full(np.shape(lat), np.nan)
                     ok = np.isfinite(ss)
-                    if ok.any():
-                        D[ok] = sec_.dz(ss[ok], np.asarray(lat)[ok])
+                    if ok.any():  # (a widened road: read where the source has it)
+                        D[ok] = sec_.dz(ss[ok], bend_.lat_in(np.asarray(lat)[ok], ss[ok]))
                     return D
 
                 # the real road's half width along the route
@@ -1544,6 +1548,16 @@ def build_wp_stage(
                 if np.isfinite(hw_real).any():
                     half_ = half_.copy()
                     half_[inb_] = np.clip(np.nan_to_num(hw_real, nan=float(np.median(half_))), 2.5, 7.5)
+                    # a chosen road width (0: the stage's own): the real road
+                    # scaled sideways to it, everything beside it moved out
+                    if cfg.synthetic_road_width > 0:
+                        k_w = float(np.clip(cfg.synthetic_road_width / (2 * np.median(half_[inb_])), 0.6, 2.0))
+                        s_src_w, hw_w = to_src(s_new_[inb_]), half_[inb_].copy()
+                        bend_.widen(k_w, lambda s, s_src_w=s_src_w, hw_w=hw_w: np.interp(s, s_src_w, hw_w))
+                        half_ = half_ * k_w
+                        rep.checks.append(
+                            f"synthetic ground: road widened x{k_w:.2f} to {cfg.synthetic_road_width:.1f} m (median)"
+                        )
                     rep.checks.append(
                         f"synthetic ground: the real road's half width "
                         f"{np.nanmin(hw_real):.1f}-{np.nanmax(hw_real):.1f} m (median {np.nanmedian(hw_real):.1f} m); "

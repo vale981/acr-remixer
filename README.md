@@ -165,8 +165,9 @@ ruts, edges and kerbs), bent onto them.
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a
   number (a straight of that many metres), `crest`, `dip`.
-- **Road width:** its mean width (0 = the stage's own) and how much it
-  varies along the road.
+- **Road width:** its mean width (0 = the stage's own: its real road,
+  bent onto the new corners; a width scales that road sideways, the ground
+  beside it moving out).
 
 From the command line: `--synthetic-middle 3000 --corners
 slow:20,medium:50,fast:30 --road-width 6.5`, or `--pacenotes "L4 long into

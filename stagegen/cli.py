@@ -516,6 +516,7 @@ def _build_wp(a, paks: str) -> int:
         cfg.synthetic_ground = True  # the middle has no tiles: everything along the route is generated
         cfg.synthetic_range = tuple(float(v) for v in layout.piece_ranges[1])
         cfg.synthetic_bend = True  # real road bent onto it (--cfg synthetic_bend=false: the plain generated road)
+        cfg.synthetic_road_width = float(getattr(a, "road_width", 0) or 0)  # the bent road scaled to it (0: own)
     if getattr(a, "no_forest", False):
         cfg.forest = "hide"
     if getattr(a, "no_grass", False):
@@ -887,7 +888,11 @@ def main(argv=None):
         "(L/R 1-6, long, short, tightens, opens, into, straights in m, crest, dip); sets --synthetic-middle",
     )
     b.add_argument(
-        "--road-width", type=float, default=0.0, metavar="M", help="generated road: mean width (default: the start's)"
+        "--road-width",
+        type=float,
+        default=0.0,
+        metavar="M",
+        help="generated road: mean width (default: the stage's own road, bent onto it)",
     )
     b.add_argument(
         "--road-width-var",

@@ -354,6 +354,27 @@ class Bend:
         tn = np.gradient(self.new[:, :2], axis=0)
         self.new_t = tn / np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-9)
         self.new_a = new_a
+        self.k, self.hw = 1.0, None  # see widen()
+
+    def widen(self, k: float, hw):
+        """Road k times as wide: lateral offsets within the road's half width
+        hw(s) (s: source distance) scaled by k, those beyond moved out by
+        (k - 1) hw."""
+        self.k, self.hw = float(k), hw
+
+    def lat_out(self, lat, s):
+        """A source lateral offset -> the new road's (with the widening)."""
+        if self.k == 1.0 or self.hw is None:
+            return lat
+        hw = self.hw(s)
+        return np.where(np.abs(lat) <= hw, lat * self.k, lat + np.sign(lat) * (self.k - 1.0) * hw)
+
+    def lat_in(self, lat, s):
+        """The inverse of lat_out: a new road's lateral offset -> the source's."""
+        if self.k == 1.0 or self.hw is None:
+            return lat
+        hw = self.hw(s)
+        return np.where(np.abs(lat) <= self.k * hw, lat / self.k, lat - np.sign(lat) * (self.k - 1.0) * hw)
 
     def __call__(self, P, lim=None):
         """World points (N, 3) m -> (new points (N, 3), inside (N,) bool);
@@ -375,6 +396,7 @@ class Bend:
         ty = np.interp(sn, self.new_s, self.new_t[:, 1])
         nrm = np.hypot(tx, ty)
         tx, ty = tx / nrm, ty / nrm
+        lat = self.lat_out(lat, s)
         return np.c_[cx - ty * lat, cy + tx * lat, cz + dz], inside
 
 

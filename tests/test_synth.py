@@ -106,3 +106,18 @@ def test_bend_maps_road_onto_the_generated_route():
     c = np.array([200 * np.sin(sn / 200), 200 - 200 * np.cos(sn / 200)])
     assert abs(np.linalg.norm(P[0, :2] - c) - 2.0) < 0.05
     assert abs(P[0, 2] - 50.1) < 0.05
+
+
+def test_bend_widen_scales_the_road_and_shifts_the_rest():
+    from stagegen.build.synth import Bend
+
+    src = np.c_[np.linspace(0, 500, 251), np.zeros(251), np.zeros(251)]
+    s = np.linspace(0, 500, 251)
+    b = Bend(src, s, 100.0, 400.0, src, 100.0, lim=22.5)
+    b.widen(1.5, lambda s_: np.full(np.shape(s_), 3.0))
+    lat = np.array([-10.0, -3.0, 0.0, 2.0, 3.0, 8.0])
+    out = b.lat_out(lat, np.full(len(lat), 200.0))
+    assert np.allclose(out, [-11.5, -4.5, 0.0, 3.0, 4.5, 9.5])
+    assert np.allclose(b.lat_in(out, np.full(len(lat), 200.0)), lat)
+    P, inside = b(np.c_[np.full(3, 200.0), [2.0, 0.0, 8.0], np.zeros(3)])
+    assert inside.all() and np.allclose(P[:, 1], [3.0, 0.0, 9.5])
