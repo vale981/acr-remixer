@@ -317,21 +317,34 @@ def sub_mesh(V, T, uv, rows, r0: int, r1: int):
     return V[used], inv.reshape(-1, 3), uv[used]
 
 
-def cut_plan(strip: Strip, caps: list) -> list[tuple[int, int]]:
+def cut_plan(strip, caps: list) -> list[tuple[int, int]]:
     """Cut a strip along the route into consecutive row ranges, one per
-    template: caps[k] = ((road vertices, road triangles), (terrain vertices,
-    terrain triangles)) the k-th template's meshes take. Raises ValueError if
-    the templates can't hold the whole strip."""
-    n_rows = int(max(strip.road_row.max(), strip.terrain_row.max())) + 1
+    template. strip: one Strip, or one per LOD (each LOD's rows twice as far
+    apart as the one before); caps[k] = (road caps, terrain caps) of the k-th
+    template, each (vertices, triangles) or a list of them per LOD. Every
+    LOD must fit (with only LOD0 checked, a template's coarse LODs stayed
+    empty and the coarse filler showed through at a distance). Raises
+    ValueError if the templates can't hold the whole strip."""
+    strips = strip if isinstance(strip, (list, tuple)) else [strip]
+    s0_ = strips[0]
+    n_rows = int(max(s0_.road_row.max(), s0_.terrain_row.max())) + 1
     out, r0 = [], 0
-    for (rv, rt), (tv, tt) in caps:
+    for road_c, terr_c in caps:
         if r0 >= n_rows:
             break
+        road_c = road_c if isinstance(road_c, list) else [road_c]
+        terr_c = terr_c if isinstance(terr_c, list) else [terr_c]
 
         def fits(r1):
-            a = sub_mesh(strip.road_v, strip.road_t, strip.road_uv, strip.road_row, r0, r1)
-            b = sub_mesh(strip.terrain_v, strip.terrain_t, strip.terrain_uv, strip.terrain_row, r0, r1)
-            return len(a[0]) <= rv and len(a[1]) <= rt and len(b[0]) <= tv and len(b[1]) <= tt
+            for k, st in enumerate(strips[: min(len(road_c), len(terr_c))]):
+                f = 2**k  # LOD k's rows are f times as far apart
+                a_, b_ = r0 // f, -(-r1 // f)
+                a = sub_mesh(st.road_v, st.road_t, st.road_uv, st.road_row, a_, b_)
+                b = sub_mesh(st.terrain_v, st.terrain_t, st.terrain_uv, st.terrain_row, a_, b_)
+                (rv, rt), (tv, tt) = road_c[k], terr_c[k]
+                if not (len(a[0]) <= rv and len(a[1]) <= rt and len(b[0]) <= tv and len(b[1]) <= tt):
+                    return False
+            return True
 
         lo, hi = r0, n_rows  # largest r1 that fits (binary search)
         if not fits(r0 + 1):

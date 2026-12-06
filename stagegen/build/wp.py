@@ -1520,7 +1520,7 @@ def build_wp_stage(
                 continue
             cands.append((key_, road_p, terr_p, caps_))
         cands.sort(key=lambda c_: -(c_[3][0][0][1] + c_[3][1][0][1]))
-        plan_ = cut_plan(synth_strips[0], [(c_[3][0][0], c_[3][1][0]) for c_ in cands])
+        plan_ = cut_plan(synth_strips, [(list(c_[3][0][:3]), list(c_[3][1][:3])) for c_ in cands])
         for (key_, road_p, terr_p, _caps), rr in zip(cands, plan_):
             synth_fill[key_] = (road_p, terr_p, rr)
         # the surrounding ground: grid tiles in the remaining templates' terrain
