@@ -425,6 +425,17 @@ def _texture_rows(va: Table, tx: Table, variant_row) -> tuple[str, str] | None:
     return None
 
 
+def _texture_refs(tab: Table, tx: Table, row) -> list[str]:
+    """The DT_TracksTextures rows a row of another table names, in order."""
+    rows = {n for n, _ in tx.rows}
+    out = []
+    for k in range(0, len(row) - 7):
+        ni, nn = struct.unpack_from("<ii", row, k)
+        if 0 <= ni < len(tab.names) and nn == 0 and tab.names[ni] in rows and tab.names[ni] not in out:
+            out.append(tab.names[ni])
+    return out
+
+
 def _texture_path(tx: Table, row_name: str) -> tuple[str, str] | None:
     """(package, asset) a DT_TracksTextures row points at: a /Game/ package
     name followed by its asset name in the row."""
@@ -503,7 +514,19 @@ def _add_stage(
         )
         notes.append(f"variant {new + suffix} from {src_v}")
 
-    row = tr.copy_row(tr_key, new, {lv_key: new, fwd: new + "FullForward", rev: new + "FullReverse"})
+    # the track selection's small preview: the track row's own picture row
+    # (<stage>Track, e.g. HafrenSouthTrack -> T_HafrenSouthS4Base) showed the
+    # original route; it shows the new forward route map instead
+    ren_tr = {lv_key: new, fwd: new + "FullForward", rev: new + "FullReverse"}
+    own_fwd = (textures or {}).get("FullForward")
+    if tx is not None and own_fwd:
+        for pic in _texture_refs(tr, tx, tr.row(tr_key)):
+            old = _texture_path(tx, pic) if pic.endswith("Track") else None
+            if old:
+                tx.copy_row(pic, new + "Track", {old[0]: own_fwd["map"][0], old[1]: own_fwd["map"][1]})
+                ren_tr[pic] = new + "Track"
+                notes.append(f"track {new}: own preview picture ({pic} replaced)")
+    row = tr.copy_row(tr_key, new, ren_tr)
     tr.keep_handles(row, "TracksVariants", {new + "FullForward", new + "FullReverse"})
     tr.replace_texts(row, [(f"STAGEGEN_{new}", display)])
 
