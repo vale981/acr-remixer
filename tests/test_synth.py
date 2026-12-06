@@ -63,3 +63,15 @@ def test_variable_road_width():
     d, i = cKDTree(cl[:, :2]).query(st.road_v[:, :2])
     assert abs(d[cl[i, 0] < 280].max() - 3.0) < 0.05
     assert abs(d[cl[i, 0] > 320].max() - 4.0) < 0.05
+
+
+def test_corner_mix_and_generated_road():
+    from stagegen.build.synth import corner_mix, generate_middle, road_widths
+
+    assert corner_mix("fast:100") == {1: 0, 2: 0, 3: 0, 4: 0, 5: 50.0, 6: 50.0}
+    P = generate_middle(np.array([0, 0, 300.0]), 0.0, 0.0, 2000, seed=4, mix=corner_mix("medium:1"))
+    seg = np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1)
+    assert abs(seg.sum() - 2000) < 10
+    assert np.abs(np.diff(P[:, 2]) / seg).max() <= 0.091  # grade limit
+    w = road_widths(P, 7.0, 0.15, 5.0, 6.0, seed=1)
+    assert abs(w[0] - 5.0) < 1e-6 and abs(w[-1] - 6.0) < 1e-6 and 5.9 < w[len(w) // 2] / 1.0 < 8.1

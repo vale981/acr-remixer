@@ -43,6 +43,42 @@ SEVERITY_RADIUS = {
 DEFAULT_MIX = {1: 0.08, 2: 0.14, 3: 0.22, 4: 0.24, 5: 0.18, 6: 0.14}
 
 
+def corner_mix(spec: str) -> dict:
+    """'slow:20,medium:50,fast:30' (slow = severity 1-2, medium 3-4, fast 5-6)
+    or per severity '1:10,4:40,...' -> {severity: weight}; empty: the default."""
+    if not spec.strip():
+        return dict(DEFAULT_MIX)
+    groups = {"slow": (1, 2), "medium": (3, 4), "fast": (5, 6)}
+    out = {k: 0.0 for k in SEVERITY_RADIUS}
+    for part in spec.replace(" ", "").split(","):
+        name, _, val = part.partition(":")
+        sevs = groups.get(name.lower()) or ((int(name),) if name.isdigit() and int(name) in out else None)
+        if sevs is None or not val:
+            raise ValueError(f"corner mix: {part!r} (use slow/medium/fast or 1-6, e.g. slow:20,medium:50,fast:30)")
+        for s_ in sevs:
+            out[s_] += float(val) / len(sevs)
+    if sum(out.values()) <= 0:
+        raise ValueError("corner mix: all shares are zero")
+    return out
+
+
+def road_widths(P: np.ndarray, mean: float, var: float, w_start: float, w_end: float, seed: int = 0) -> np.ndarray:
+    """Width (m) at each point of a generated road: around `mean`, varying
+    smoothly by about +-var, running from w_start at the start and into w_end
+    at the end (over 60 m each)."""
+    from scipy.ndimage import gaussian_filter1d
+
+    n = len(P)
+    rng = np.random.default_rng(seed + 11)
+    v = gaussian_filter1d(rng.normal(0.0, 1.0, n), 75.0)  # ~150 m waves (points 2 m apart)
+    v /= max(np.abs(v).max(), 1e-9)
+    w = mean * (1.0 + var * v)
+    a = np.clip(np.arange(n) * 2.0 / 60.0, 0.0, 1.0)
+    b = np.clip((n - 1 - np.arange(n)) * 2.0 / 60.0, 0.0, 1.0)
+    w = w * a + w_start * (1 - a)
+    return w * b + w_end * (1 - b)
+
+
 def _curvature_plan(length: float, rng, mix: dict, ds: float):
     """Curvature along the road (1/m, + = left) every ds m: straights and
     corners in turn, each corner with linear entry and exit ramps (clothoids)

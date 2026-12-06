@@ -198,7 +198,7 @@ def _synthetic_middle(a, best):
     join shears per state: none, the joins are exact)."""
     import numpy as np
 
-    from .build.synth import generate_middle
+    from .build.synth import corner_mix, generate_middle, road_widths
     from .geometry import arclength
     from .layout import Layout
     from .model import Pacenote, Piece
@@ -217,7 +217,8 @@ def _synthetic_middle(a, best):
 
     h0, g0 = dir_at(A, True)
     h1, g1 = dir_at(B, False)
-    mid = generate_middle(A[-1], h0, g0, a.synthetic_middle, seed=a.seed, avoid=A, end_grade=g1)
+    mix = corner_mix(getattr(a, "corners", "") or "")
+    mid = generate_middle(A[-1], h0, g0, a.synthetic_middle, seed=a.seed, mix=mix, avoid=A, end_grade=g1)
     he, _ = dir_at(mid, True)
     dyaw = he - h1
     c, s = np.cos(dyaw), np.sin(dyaw)
@@ -227,8 +228,10 @@ def _synthetic_middle(a, best):
     st1.piece.points = B2
     st1.piece.translation = (np.asarray(st1.piece.translation, np.float64) - entry) @ Rz.T + mid[-1]
     st1.piece.yaw = float(st1.piece.yaw) + dyaw
-    w = float(np.median(np.asarray(st0.piece.widths)))
-    conn = Piece("connector", mid, np.full(len(mid), w))
+    w0 = float(np.asarray(st0.piece.widths)[-1])
+    w1 = float(np.asarray(st1.piece.widths)[0])
+    w_mean = getattr(a, "road_width", 0) or float(np.median(np.asarray(st0.piece.widths)))
+    conn = Piece("connector", mid, road_widths(mid, w_mean, getattr(a, "road_width_var", 0.15), w0, w1, a.seed))
     pieces = [st0.piece, conn, st1.piece]
     cl = np.vstack([A, mid[1:], B2[1:]])
     widths = np.concatenate([np.asarray(st0.piece.widths), conn.widths[1:], np.asarray(st1.piece.widths)[1:]])
@@ -857,6 +860,22 @@ def main(argv=None):
         help="experimental: the level's start and finish pieces with a generated road of this length in between "
         "(straights and corners drawn by --seed, pacenotes from the new road; ground, collision and the visible "
         "road generated)",
+    )
+    b.add_argument(
+        "--road-width", type=float, default=0.0, metavar="M", help="generated road: mean width (default: the start's)"
+    )
+    b.add_argument(
+        "--road-width-var",
+        type=float,
+        default=0.15,
+        metavar="FRACTION",
+        help="generated road: how much its width varies along the road (0.15 = about +-15 %%)",
+    )
+    b.add_argument(
+        "--corners",
+        default="",
+        metavar="MIX",
+        help="generated road: share of corners, e.g. slow:20,medium:50,fast:30 (slow 1-2, medium 3-4, fast 5-6)",
     )
     b.add_argument(
         "--code",
