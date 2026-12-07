@@ -2372,6 +2372,7 @@ def build_wp_stage(
             # well below (it only writes the colours): 1.5 m down, its coarse
             # faces came up through the strip in places
             filler_h = lambda xy: synth_field_(xy) - 4.0  # noqa: E731
+
         # the filler is coarse (triangles up to ~100 m): a triangle can span a
         # dip with its corners on both slopes and its face above the road
         # between them (seen as a smooth green hill over the road): such
@@ -2389,6 +2390,7 @@ def build_wp_stage(
                 cfg.filler_below,
             )
 
+        n_hid = 0
         for name, pivot in bd_pivot.items():
             p = next((x for x in fs.index if x.endswith(f"/{name}.uasset") and "/MeshesTerrain/" in x), None)
             if p is None:
@@ -2429,10 +2431,21 @@ def build_wp_stage(
                 return np.zeros(len(P))
 
             nb, mx = displace_payload(mpk.export_bytes(mpk.exports[mi]), to_h)
+            nb_out = nb
             if isinstance(plan, np.ndarray):  # laid-out tile (a rigid one carries start-area road)
                 nb, n_up = _filler_lower(nb, pivot, plan)
                 filler_up += n_up
-            new_pkgs[p] = rewrite_package(mpk, {mi: nb})
+                nb_out = nb
+                if cfg.synthetic_ground:
+                    # the backdrop paints the ground colours the terrain and
+                    # grass read (runtime virtual texture): laid out under the
+                    # generated stretch, a tile painted its own old spot's
+                    # (forest floor: dark netted ground, near-black grass;
+                    # neither its masks' tile size nor its UVs changed that).
+                    # Hidden, the ground and grass show their own colours.
+                    nb_out, _ = clip_mesh_payload(nb, lambda c: np.zeros(len(c), bool))
+                    n_hid += 1
+            new_pkgs[p] = rewrite_package(mpk, {mi: nb_out})
             # visual check: final filler vertices (LOD0) in world space
             lod0 = find_lods(nb)[0]
             Pn = np.frombuffer(nb, "<f4", 3 * lod0.n, lod0.pos_off).reshape(-1, 3).astype(np.float64)
@@ -2471,10 +2484,14 @@ def build_wp_stage(
                 nb, _ = displace_payload(mpk.export_bytes(mpk.exports[mi]), to_h_c)
                 nb, n_up = _filler_lower(nb, pivot, sh)
                 filler_up += n_up
+                nb_out = nb
+                if cfg.synthetic_ground:  # as the laid-out tiles above
+                    nb_out, _ = clip_mesh_payload(nb, lambda c: np.zeros(len(c), bool))
+                    n_hid += 1
                 old_pkg = "/Game/" + p[len("acr/Content/") :].rsplit(".", 1)[0]
                 new_pkg = f"/Game/Stagegen/{cfg.own_level}/F{k_c}/" + old_pkg[len("/Game/") :]
                 data = rename_package(
-                    rewrite_package(mpk, {mi: nb}), lambda s, o=old_pkg, n=new_pkg: n if s == o else s
+                    rewrite_package(mpk, {mi: nb_out}), lambda s, o=old_pkg, n=new_pkg: n if s == o else s
                 )
                 filler_clone_pkgs.append(
                     (f"{p}#F{k_c}", p.replace("/Content/", f"/Content/Stagegen/{cfg.own_level}/F{k_c}/", 1), data, p)
@@ -2515,6 +2532,7 @@ def build_wp_stage(
             f"({cfg.filler_below:.1f} m below the stage terrain)"
             + (f", {len(filler_clone_pkgs)} more as cloned actors" if filler_clone_pkgs else "")
             + (f"; {filler_up} corners lowered under the road" if filler_up else "")
+            + (f"; {n_hid} under the generated stretch hidden (their ground colours)" if n_hid else "")
         )
     if giant_split:
         # giant meshes carrying the route (main level or cells): per piece a
