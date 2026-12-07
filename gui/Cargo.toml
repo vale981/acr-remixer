@@ -1,6 +1,6 @@
 [package]
 name = "acr-remixer-gui"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2021"
 description = "ACR Remixer: new rally stages remixed from Assetto Corsa Rally's own (GUI)"
 license = "GPL-3.0-or-later"
