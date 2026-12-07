@@ -1660,7 +1660,9 @@ def build_wp_stage(
         rep.checks.append(
             f"synthetic ground: visible mesh in {len(synth_fill)} of the host's track tiles "
             f"(of {len(cands)} usable as templates); surrounding ground: {len(synth_ground)} of "
-            f"{len(g_tiles)} grid tiles of {29 * 70 / 1000:.1f} km"
+            f"{len(g_tiles)} grid tiles of {29 * 70 / 1000:.1f} km (templates "
+            + " ".join("%02d%02d" % split_tile_key(k_)[1] for k_ in list(synth_fill) + list(synth_ground))
+            + ")"
         )
     route_pts_new = resample(new_cl, 10.0)
     route_tree_new = cKDTree(route_pts_new[:, :2])  # scenery near the new road
