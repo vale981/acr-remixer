@@ -2817,8 +2817,11 @@ def build_wp_stage(
         # templates (at the origin) the mask of one host tile repeated every
         # tile size across the generated ground, its stretch of road as
         # gravel roads everywhere. With a huge tile size the generated
-        # ground shows one spot of the mask (its grass) all over. The real
-        # meshes still shown (bent tiles) keep their materials.
+        # ground shows one spot of the mask (its grass) all over. The bent
+        # tiles' terrain too: moved off their own tile, they showed patches of
+        # their mask in the wrong places (dark netting beside the road, cut
+        # off straight at tile edges). Their road meshes use other materials
+        # (by UV) and stay as they are.
         from .matinst import set_scalar
 
         def terrain_mis(p_):
@@ -2829,17 +2832,18 @@ def build_wp_stage(
                     out_.append("acr/Content/" + imp[len("/Game/") :] + ".uasset")
             return out_
 
-        keep_mis = set()
+        terr_ps = [terr_p for _r, terr_p, _x in list(synth_fill.values()) + list(synth_ground.values())]
+        n_bent_terr = 0
         for key_ in synth_bend.get("keys", ()):
             _k, (ty_, tx_) = split_tile_key(key_)
-            stem_ = f"/{srcs[0].stage.name}/GeneratedSplits/SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_"
-            for x in fs.index:
-                if stem_ in x and x.endswith(".uasset"):
-                    keep_mis.update(terrain_mis(x))
+            stem_ = f"/{srcs[0].stage.name}/GeneratedSplits/SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_Terrain_"
+            bent_ = [x for x in fs.index if stem_ in x and x.endswith(".uasset")]
+            terr_ps += bent_
+            n_bent_terr += len(bent_)
         n_mi, mi_old = 0, set()
-        for _k, (_r, terr_p, _x) in list(synth_fill.items()) + list(synth_ground.items()):
+        for terr_p in terr_ps:
             for mp in terrain_mis(terr_p):
-                if mp in keep_mis or mp in new_pkgs or mp not in fs.index:
+                if mp in new_pkgs or mp not in fs.index:
                     continue
                 mipk = Package(fs.read(mp))
                 try:
@@ -2857,7 +2861,7 @@ def build_wp_stage(
         rep.checks.append(
             f"synthetic ground: {n_mi} template terrain materials show one spot of their mask (tile size "
             f"{'/'.join(f'{v:g}' for v in sorted(mi_old)) or '-'} m -> {SYNTH_MASK_TILE_M:g} m; "
-            f"{len(keep_mis)} of the bent tiles kept)"
+            f"{n_bent_terr} bent terrain meshes among them)"
         )
         rep.checks.append(
             f"synthetic ground: {n_filled} template meshes filled with the generated road, terrain and "
