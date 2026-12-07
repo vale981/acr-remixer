@@ -233,12 +233,13 @@ think grass would go a long way making it look better". Dark netted
 patches beside the road and a netted sheet on a bank: fixed (the bent
 terrain's materials, and the strip's terrain only 25 cm under the bent
 terrain; see git log). Grass, branches and rocks now follow the bent
-terrain. Open artifacts:
-- near-black grass on part of the stretch (Hafren South 1.5-2.1 km);
-  not the backdrop tiles' mask (tried: no change); maybe the host's own
-  darker foliage there, or the grass colour (runtime virtual texture)
-- sheets of terrain hanging in the sky (300 m, 2.1 km on Hafren South);
-  the report now names the template tiles to trace them
+terrain. Artifacts found and fixed since (see git log): the sheets in
+the sky were the service park's terrain over the stage (stages now go
+east of it); the dark netted ground and near-black grass came from the
+backdrop tiles under the stretch (hidden there) and the bent terrain's
+materials (only the bent road shows now). Open:
+- respawn planes (RespawnPlanes spline meshes) still follow the host's
+  road, not the generated one: respawning on the stretch likely wrong
 - the game crashed once ("Unknown preshader opcode", Preshader.cpp) with
   the grass build; its material edits were the clean float copies only,
   so the cause is open. Looking into it found a real bug (fixed in
@@ -255,6 +256,14 @@ generated roads (from the geometry: a ditch inside a corner from the real
 cross-section, narrows from the road width) and accepted in
 "pacenotes in, stage out". Needs the game's own call vocabulary (which
 words the co-driver has recordings for).
+Vocabulary: 126 words in the game's 59 tables (most common: And, Into,
+OverCrest, Long, the corners, Tightens, Dist40-Dist350, Caution, Short,
+DontCut, Opens, KeepIn, Brake; rarer: DitchInside/Outside, Narrows,
+OverBumps, OverJumpSmall, Jump, OverBridge, Widens, BadCamber). Done
+2026-12-07: distance rows, And/Into, Short, Tightens/Opens, OverCrest,
+Dip, Caution. Next: DontCut/ditches and Narrows from the cross-section
+and width at the corner; jumps from strong crests; the same words in
+"pacenotes in".
 
 First step (done as above): a "synthetic piece": a host stage with all tiles hidden, one
 template mesh with the generated road and generated collision, driven with
