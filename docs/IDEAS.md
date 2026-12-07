@@ -225,8 +225,25 @@ scale of the road meshes, the terrain shifted out).
 **Track selection preview:** the small preview in the track selection
 didn't show the new stage's map (the menu's big route map and elevation
 profile do since 0.4.3). Done 2026-12-06: the track row's own picture
-row (`<stage>Track`) now shows the new forward route map; not yet seen
-in the game's menu.
+row (`<stage>Track`) now shows the new forward route map; confirmed in
+the game's menu by the user (2026-12-07).
+
+Third drive (2026-12-07, 8 m road): "seems to work", "otherwise cool. i
+think grass would go a long way making it look better". Dark netted
+patches beside the road and a netted sheet on a bank: fixed (the bent
+terrain's materials, and the strip's terrain only 25 cm under the bent
+terrain; see git log). Grass, branches and rocks now follow the bent
+terrain. Open artifacts:
+- near-black grass on part of the stretch (Hafren South 1.5-2.1 km);
+  not the backdrop tiles' mask (tried: no change); maybe the host's own
+  darker foliage there, or the grass colour (runtime virtual texture)
+- sheets of terrain hanging in the sky (300 m, 2.1 km on Hafren South);
+  the report now names the template tiles to trace them
+- the game crashed once ("Unknown preshader opcode", Preshader.cpp) with
+  the grass build; its material edits were the clean float copies only,
+  so the cause is open. Looking into it found a real bug (fixed in
+  `matinst.py`): edits of other values (2048) also hit integer data with
+  the same bits. Not seen again in the next tour.
 
 **Road width:** done 2026-12-06: Road width (`--road-width`) scales the
 bent real road sideways (0: the stage's own).
