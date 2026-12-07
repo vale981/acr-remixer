@@ -371,6 +371,40 @@ def _ue_rot(rot_deg) -> np.ndarray:
     )
 
 
+def _service_park_boxes(fs, pk_paths) -> list:
+    """World footprints (lo (2,), hi (2,) in m) of the service park's terrain
+    meshes placed in the given level packages. The service park is its own
+    scene, left where it is; a new stage placed under it (Hafren South: a
+    3.3 km terrain 30-370 m above a generated stage) saw its edges as sheets
+    in the sky."""
+    out = []
+    for p in pk_paths:
+        pk = Package(fs.read(p))
+        giant = {e: m for e, m in _giant_mesh_components(fs, pk, 400.0).items() if "servicepark" in m.lower()}
+        if not giant:
+            continue
+        comps = {c.export: c for c in decode_components(pk)}
+        for e, m in giant.items():
+            c = comps.get(e)
+            mp = "acr/Content/" + m[len("/Game/") :] + ".uasset"
+            if c is None or c.loc is None or mp not in fs.index:
+                continue
+            mpk = Package(fs.read(mp))
+            wb = mesh_world_bounds(mpk.export_bytes(mpk.exports[mesh_export_index(mpk)]))
+            if wb is None:
+                continue
+            S = np.asarray(c.scale if c.scale is not None else np.ones(3), float)
+            yaw = float(c.rot[1]) if c.rot is not None else 0.0
+            cx = (
+                np.array([[wb[0][0], wb[0][1]], [wb[1][0], wb[0][1]], [wb[0][0], wb[1][1]], [wb[1][0], wb[1][1]]])
+                * S[:2]
+            )
+            co, si = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+            W_ = (np.c_[co * cx[:, 0] - si * cx[:, 1], si * cx[:, 0] + co * cx[:, 1]] + c.loc[:2]) / 100
+            out.append((W_.min(0), W_.max(0)))
+    return out
+
+
 def _component_transforms_for_mesh(pk: Package, mesh_pkg_path: str) -> list:
     """Every placement of the mesh package mesh_pkg_path by a StaticMeshComponent
     in pk (via imported package names -> import map): [(location cm, yaw deg,
@@ -744,6 +778,16 @@ def build_wp_stage(
     old_max_x, old_min_y = max(xs) + grid.cell, min(ys)
     cl = layout.centreline
     offset = np.array([old_max_x + cfg.margin - cl[:, 0].min(), old_min_y - cl[:, 1].min(), 0.0])
+    # not under the service park (its own scene, left where it is): further east
+    sp_boxes = _service_park_boxes(fs, [ws.main] + ws.cells)
+    pad = 300.0  # m: the stage's surroundings
+    for _ in range(len(sp_boxes)):
+        lo_s, hi_s = cl[:, :2].min(0) + offset[:2] - pad, cl[:, :2].max(0) + offset[:2] + pad
+        hit = [hi_b for lo_b, hi_b in sp_boxes if (lo_s < hi_b).all() and (hi_s > lo_b).all()]
+        if not hit:
+            break
+        offset[0] = max(h[0] for h in hit) + pad - cl[:, 0].min()
+        rep.checks.append(f"placement: moved east past the service park's terrain (to x {offset[0]:.0f} m)")
     if cfg.debug_offset_zero:
         offset = np.zeros(3)
     if cfg.debug_offset is not None:
