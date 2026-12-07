@@ -53,23 +53,15 @@ def test_tight_corner_does_not_fold_the_road():
     assert flipped(st.road_v, st.road_t) == 0
 
 
-def test_terrain_vertices_carry_offset_and_real_cover():
+def test_terrain_vertices_carry_their_offset():
     from scipy.spatial import cKDTree
 
     s = np.linspace(0, 600, 301)
     cl = np.c_[s, np.zeros_like(s), 100 + 0 * s]  # straight: offsets are |y|
-
-    def section(s_rows, lat):  # real readings to 15 m from the road, only past 300 m
-        return np.where((np.abs(lat) <= 15.0) & (s_rows[:, None] > 300.0), 0.0, np.nan)
-
-    st = road_strip(cl, half_road=3.0, extend=0, section=section)
-    assert len(st.terrain_vlat) == len(st.terrain_vcover) == len(st.terrain_v)
+    st = road_strip(cl, half_road=3.0, extend=0)
+    assert len(st.terrain_vlat) == len(st.terrain_v)
     d, _ = cKDTree(cl[:, :2]).query(st.terrain_v[:, :2])
     assert np.abs(st.terrain_vlat - d).max() < 0.05
-    x, lat, cov = st.terrain_v[:, 0], st.terrain_vlat, st.terrain_vcover
-    assert cov[(x > 350) & (lat < 12)].min() > 0.99  # covered
-    assert cov[(x < 250) | (lat > 20)].max() < 0.01  # no readings there
-    assert not road_strip(cl, extend=0).terrain_vcover.any()
 
 
 def test_variable_road_width():

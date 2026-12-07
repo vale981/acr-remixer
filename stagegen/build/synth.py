@@ -32,7 +32,6 @@ class Strip:
     terrain_row: np.ndarray | None = None
     terrain_lat: np.ndarray | None = None  # (M,) farthest lateral offset of each terrain triangle's columns (m)
     terrain_vlat: np.ndarray | None = None  # (N,) each terrain vertex's lateral offset (m, unsigned)
-    terrain_vcover: np.ndarray | None = None  # (N,) 0..1: the real cross-section's readings around it
 
 
 TERRAIN_UV_M = 2048.0  # terrain and ground UVs: 0..1 over this many metres, like a game terrain tile
@@ -678,7 +677,6 @@ def road_strip(
         w = w * w * (3 - 2 * w)
         G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
         Z = (1 - w) * Z + w * G
-    cover = np.zeros(L.shape)
     if section is not None:  # the real cross-section near the road
         D = np.asarray(section(s_rows, Lw), np.float64)
         # smoothed along the road (~4 m), and faded out where readings are
@@ -753,5 +751,4 @@ def road_strip(
         row_terr,
         lat_terr,
         np.abs(Lw).reshape(-1)[t_used],
-        cover.reshape(-1)[t_used],
     )

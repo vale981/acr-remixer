@@ -1491,6 +1491,9 @@ def build_wp_stage(
             if in_b.any():
                 idx, P_b = idx[in_b], P_b[in_b]
                 ex_, _ = synth_bend["map"](W[idx] + [1.0, 0.0, 0.0])
+                if "z" in synth_bend:  # on the strip's terrain (the real terrain doesn't show)
+                    z_ = synth_bend["z"](P_b[:, :2])
+                    P_b[:, 2] = np.where(np.isfinite(z_), z_, P_b[:, 2])
                 NW[idx] = P_b
                 yaw[idx] = np.arctan2(ex_[:, 1] - P_b[:, 1], ex_[:, 0] - P_b[:, 0])
                 keep[idx] = True
@@ -1624,6 +1627,12 @@ def build_wp_stage(
         ]
         synth_bend["half"] = half_
         synth_bend["section"] = synth_section
+        if "map" in synth_bend:
+            # the strip's terrain heights (the visible ground beside the bent
+            # road): instances bent onto the stretch stand on it
+            from scipy.interpolate import LinearNDInterpolator
+
+            synth_bend["z"] = LinearNDInterpolator(synth_strips[0].terrain_v[:, :2], synth_strips[0].terrain_v[:, 2])
         if cfg.synthetic_range:  # tree spots, on the strip's final terrain
             from scipy.interpolate import LinearNDInterpolator
             from scipy.stats import qmc
@@ -2809,6 +2818,8 @@ def build_wp_stage(
         # warped in place (their material and masks match their UVs), anything
         # outside the stretch or beyond the verge hidden; their other meshes empty
         n_bent = 0
+        n_sliver = [0]
+        bent_road_tris: list = []  # the bent road meshes' LOD0 triangles (world m)
         for key_ in synth_bend.get("keys", ()):
             if key_ not in tile_pivot:
                 continue
@@ -2823,19 +2834,48 @@ def build_wp_stage(
                 mpk = Package(fs.read(p_))
                 mi = mesh_export_index(mpk)
                 b_ = mpk.export_bytes(mpk.exports[mi])
-                if "_Road_" not in p_ and "_Terrain_" not in p_:
+                # Only the road meshes (gravel and verges) show: the terrain's
+                # materials take their blend masks by position, per tile, and
+                # off their own tile (bent, or with one spot of the mask) some
+                # showed a dark netted layer, which the grass read its colour
+                # from (near-black grass). The strip's terrain, a copy of the
+                # real cross-section, shows instead.
+                if "_Road_" not in p_:
                     new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
                     continue
-                # road and terrain out to BEND_LAT_M (verges, ditches, banks);
-                # the generated strip carries on from there
-                nb, _ = clip_mesh_payload(b_, lambda cen, pv_=pv_, bend_=bend_: bend_((cen + pv_) / 100)[1])
+
+                # the road out to BEND_LAT_M; the generated strip carries on
+                # from there (under the road kept below it). A kept triangle's
+                # corners are bent each to its own nearest source road point:
+                # on the coarse LODs (big triangles) one could be nearer
+                # another stretch of the source road and go there, the
+                # triangle drawn out into a sliver across the sky. Those whose
+                # edges bending stretches far go too.
+                def keep_bent(T_cm, pv_=pv_, bend_=bend_):
+                    T_m = (T_cm + pv_) / 100
+                    ok_ = bend_(T_m.mean(1))[1]
+                    Q_ = bend_(T_m.reshape(-1, 3))[0].reshape(T_m.shape)
+                    e0_ = np.linalg.norm(T_m - np.roll(T_m, 1, axis=1), axis=2).max(1)
+                    e1_ = np.linalg.norm(Q_ - np.roll(Q_, 1, axis=1), axis=2).max(1)
+                    long_ = e1_ > 1.5 * e0_ + 2.0
+                    n_sliver[0] += int((ok_ & long_).sum())
+                    return ok_ & ~long_
+
+                nb, _ = clip_mesh_payload(b_, keep_bent, whole=True)
                 nb, _ = warp_payload(nb, lambda P, pv_=pv_, bend_=bend_: bend_((P + pv_) / 100)[0] * 100 - pv_)
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
                 n_bent += 1
+                lod_ = find_lods(nb)[0]
+                Wr_ = (np.frombuffer(nb, "<f4", 3 * lod_.n, lod_.pos_off).reshape(-1, 3) + pv_) / 100
+                for off_, cnt_, w_ in lod_.index_bufs:
+                    t_ = np.frombuffer(nb, "<u4" if w_ == 4 else "<u2", cnt_ // w_, off_).reshape(-1, 3)
+                    t_ = t_[(t_[:, 0] != t_[:, 1]) & (t_[:, 1] != t_[:, 2]) & (t_[:, 0] != t_[:, 2])]
+                    bent_road_tris.append(Wr_[t_])
         if "range" in synth_bend:
             rep.checks.append(
                 f"synthetic ground: real road bent onto {synth_bend['range'][1] - synth_bend['range'][0]:.0f} m "
-                f"of the generated stretch ({n_bent} road meshes of {len(synth_bend['keys'])} tiles)"
+                f"of the generated stretch ({n_bent} road meshes of {len(synth_bend['keys'])} tiles; "
+                f"{n_sliver[0]} triangles stretched by the bend dropped)"
             )
         for key_, (road_p, terr_p, (V_g, T_g, uv_g)) in synth_ground.items():
             for p_ in (road_p, terr_p):
@@ -2853,6 +2893,38 @@ def build_wp_stage(
                 nb = fill_payload(mpk.export_bytes(mpk.exports[mi]), geoms)
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
             n_filled += 1
+        # the strip's terrain kept 30 cm under the bent road meshes wherever
+        # they cover it (a fixed sink under the bent terrain crossed it
+        # where the real ground is bumpier than the strip's smoothed copy:
+        # netting of triangle edges)
+        terr_v_under = []
+        T_road_b = np.vstack(bent_road_tris) if bent_road_tris else np.empty((0, 3, 3))
+        if len(T_road_b):  # bent road far above the route: sheets in the sky (and their shadows)
+            rt_ = cKDTree(new_cl[:, :2])
+            cz_ = T_road_b.reshape(-1, 3)
+            d_r, i_r = rt_.query(cz_[:, :2])
+            hi_ = (cz_[:, 2] - new_cl[i_r, 2] > 20.0) | (d_r > 60.0)
+            if hi_.any():
+                w_ = np.flatnonzero(hi_)
+                rep.checks.append(
+                    f"SYNTHETIC BENT ROAD ASTRAY: {len(w_)} vertices >20 m above or >60 m from the route "
+                    f"(e.g. {cz_[w_[0]].round(0).tolist()}, {d_r[w_[0]]:.0f} m off)"
+                )
+        n_under = 0
+        for st_ in synth_strips:
+            V_u = st_.terrain_v.copy()
+            near_ = st_.terrain_vlat <= BEND_LAT_M + 2.0
+            ov_ = surface_over(T_road_b, V_u[near_])
+            lift_ = np.isfinite(ov_) & (ov_ > -0.3)
+            idx_ = np.flatnonzero(near_)[lift_]
+            V_u[idx_, 2] -= ov_[lift_] + 0.3
+            n_under += len(idx_)
+            terr_v_under.append(V_u)
+        if len(T_road_b):
+            rep.checks.append(
+                f"synthetic ground: {n_under} strip terrain vertices kept 30 cm under the bent road "
+                f"({len(T_road_b)} triangles)"
+            )
         for key_, (road_p, terr_p, (r0, r1)) in synth_fill.items():
             s0, s1 = r0 * 2.0, r1 * 2.0  # LOD0 rows are 2 m apart
             for p_, part in ((road_p, "road"), (terr_p, "terrain")):
@@ -2870,25 +2942,7 @@ def build_wp_stage(
                             T_all, rows_ = T_all[~off_], rows_[~off_]
                         V_, T_, uv_ = sub_mesh(st_.road_v, T_all, st_.road_uv, rows_, a_, b_)
                     else:
-                        V_all, rows_ = st_.terrain_v, st_.terrain_row
-                        if "range" in synth_bend:
-                            # the bent real terrain shows near the road there: the
-                            # strip's own sinks under it (cut out, it left holes
-                            # where the real terrain doesn't reach that far). Only
-                            # 25 cm under, the two crossed wherever the real ground
-                            # is bumpier than the strip's smoothed copy of it (dark
-                            # netting of triangle edges beside the road): where the
-                            # real readings cover it, 1.5 m, back to 25 cm towards
-                            # the bent terrain's edge (no trench along it)
-                            s_row = rows_ * stp - 40.0
-                            under_ = (s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1])
-                            under_ &= st_.terrain_lat <= BEND_LAT_M - 0.5
-                            V_all = V_all.copy()
-                            iv_ = np.unique(st_.terrain_t[under_])
-                            deep_ = st_.terrain_vcover[iv_] * np.clip(
-                                (BEND_LAT_M - 2.5 - st_.terrain_vlat[iv_]) / 6.0, 0.0, 1.0
-                            )
-                            V_all[iv_, 2] -= 0.25 + 1.25 * deep_
+                        V_all, rows_ = terr_v_under[k_], st_.terrain_row
                         V_, T_, uv_ = sub_mesh(V_all, st_.terrain_t, st_.terrain_uv, rows_, a_, b_)
                     geoms.append(strip_geom(V_, T_, uv_, np.zeros(3)) if len(T_) else None)
                 try:
@@ -2902,11 +2956,8 @@ def build_wp_stage(
         # templates (at the origin) the mask of one host tile repeated every
         # tile size across the generated ground, its stretch of road as
         # gravel roads everywhere. With a huge tile size the generated
-        # ground shows one spot of the mask (its grass) all over. The bent
-        # tiles' terrain too: moved off their own tile, they showed patches of
-        # their mask in the wrong places (dark netting beside the road, cut
-        # off straight at tile edges). Their road meshes use other materials
-        # (by UV) and stay as they are.
+        # ground shows one spot of the mask (its grass) all over. (The bent
+        # tiles' terrain doesn't show, see above.)
         from .matinst import set_scalar
 
         def terrain_mis(p_):
@@ -2917,16 +2968,8 @@ def build_wp_stage(
                     out_.append("acr/Content/" + imp[len("/Game/") :] + ".uasset")
             return out_
 
-        terr_ps = [terr_p for _r, terr_p, _x in list(synth_fill.values()) + list(synth_ground.values())]
-        n_bent_terr = 0
-        for key_ in synth_bend.get("keys", ()):
-            _k, (ty_, tx_) = split_tile_key(key_)
-            stem_ = f"/{srcs[0].stage.name}/GeneratedSplits/SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_Terrain_"
-            bent_ = [x for x in fs.index if stem_ in x and x.endswith(".uasset")]
-            terr_ps += bent_
-            n_bent_terr += len(bent_)
         n_mi, mi_old = 0, set()
-        for terr_p in terr_ps:
+        for _k, (_r, terr_p, _x) in list(synth_fill.items()) + list(synth_ground.items()):
             for mp in terrain_mis(terr_p):
                 if mp in new_pkgs or mp not in fs.index:
                     continue
@@ -2945,8 +2988,7 @@ def build_wp_stage(
                 mi_old.add(round(old_, 1))
         rep.checks.append(
             f"synthetic ground: {n_mi} template terrain materials show one spot of their mask (tile size "
-            f"{'/'.join(f'{v:g}' for v in sorted(mi_old)) or '-'} m -> {SYNTH_MASK_TILE_M:g} m; "
-            f"{n_bent_terr} bent terrain meshes among them)"
+            f"{'/'.join(f'{v:g}' for v in sorted(mi_old)) or '-'} m -> {SYNTH_MASK_TILE_M:g} m)"
         )
         rep.checks.append(
             f"synthetic ground: {n_filled} template meshes filled with the generated road, terrain and "

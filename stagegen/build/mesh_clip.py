@@ -106,8 +106,9 @@ def find_lods(b: bytes) -> list[Lod]:
     return lods
 
 
-def clip_mesh_payload(b: bytes, keep_fn) -> tuple[bytes, dict]:
-    """keep_fn(centroids_cm (T,3) in mesh-local space) -> bool mask (T,)."""
+def clip_mesh_payload(b: bytes, keep_fn, whole: bool = False) -> tuple[bytes, dict]:
+    """keep_fn(centroids_cm (T,3) in mesh-local space) -> bool mask (T,);
+    whole: keep_fn gets the triangles' corners (T,3,3) instead."""
     out = bytearray(b)
     stats = {"lods": 0, "tris": 0, "dropped": 0, "bufs": 0}
     lods = find_lods(b)
@@ -119,7 +120,7 @@ def clip_mesh_payload(b: bytes, keep_fn) -> tuple[bytes, dict]:
         for off, cnt, w in lod.index_bufs:
             dt = "<u4" if w == 4 else "<u2"
             tri = np.frombuffer(b, dt, cnt // w, off).reshape(-1, 3).copy()
-            keep = np.asarray(keep_fn(P[tri].mean(1)), bool)
+            keep = np.asarray(keep_fn(P[tri] if whole else P[tri].mean(1)), bool)
             tri[~keep] = tri[~keep][:, :1]
             out[off : off + cnt] = tri.astype(dt).tobytes()
             stats["bufs"] += 1
