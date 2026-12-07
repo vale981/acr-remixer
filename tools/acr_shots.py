@@ -111,6 +111,7 @@ def main():
     ap.add_argument(
         "--only-points", action="store_true", help="just the --points (e.g. in a stock level), no route points"
     )
+    ap.add_argument("--width", type=int, default=480, help="width of each saved shot (px; the sheet stays small)")
     a = ap.parse_args()
     mod = install_mod()
     pts = [] if a.only_points else points_for(a.build, a.every)
@@ -153,8 +154,8 @@ def main():
                 lab = part[3:].split(" ")[0]
                 time.sleep(0.1)
                 path = os.path.join(a.out, f"{len(got):02d}_{lab}.jpg")
-                if not game_shot(path, 480, time.time() - 1.0):
-                    shot(path, 480)  # screen grab: whatever window is in front ends up in it
+                if not game_shot(path, a.width, time.time() - 1.0):
+                    shot(path, a.width)  # screen grab: whatever window is in front ends up in it
                 got.append((lab, path))
                 print("shot", lab, part[3:].split("\n")[0][:60], flush=True)
             elif part.startswith("done"):

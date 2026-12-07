@@ -38,10 +38,12 @@ def main():
     ap.add_argument("--only-points", action="store_true", help="tour just the --points")
     ap.add_argument("--timeout", type=float, default=300, help="seconds for the level to load")
     ap.add_argument("--settle", type=float, default=10, help="seconds after loading before the tour starts")
+    ap.add_argument("--width", type=int, default=480, help="width of each saved shot (px)")
     a = ap.parse_args()
     py = sys.executable
     level = json.load(open(glob.glob(os.path.join(a.build, "*.stagegen.json"))[0], encoding="utf-8"))["name"]
     extra = (["--points", a.points] if a.points else []) + (["--only-points"] if a.only_points else [])
+    shots_extra = ["--width", str(a.width)]
 
     kill()
     LT.close_crash_reporter()
@@ -89,6 +91,7 @@ def main():
                 "600",
             ]
             + extra
+            + shots_extra
         )
         return r.returncode
     finally:
