@@ -96,11 +96,26 @@ def test_pacenotes_in_stage_out():
     txt = "L4 long into R2 100 crest R5 50 L3 R6 long 150 L2"
     P = generate_middle(np.array([0, 0, 300.0]), 0.0, 0.0, 0, seed=1, notes=txt)
     calls = [n.text for n in generate(P, 2.0)]
-    turns = [c for c in calls if c.startswith(("Left", "Right", "Into"))]
+    corner = lambda t: next((w for w in t.split() if w.startswith(("Left", "Right"))), None)  # noqa: E731
     want = ["Left4", "Right2", "Right5", "Left3", "Right6", "Left2"]
-    got = [t.replace("Into ", "").split()[0] for t in turns]
+    got = [corner(t) for t in calls if corner(t)]
     assert got == want, calls
-    assert "Crest" in calls
+    assert any("OverCrest" in t.split() for t in calls), calls
+    # the gaps written in the notes come back as the co-driver's distance calls
+    assert any(t.startswith("Dist") for t in calls), calls
+
+
+def test_pacenote_calls_are_the_games_words():
+    """Every generated word is one the co-driver has (the game's tables)."""
+    from stagegen.pacenotes import generate
+
+    words = {"And", "Into", "Caution", "Long", "VeryLong", "Short", "OverCrest", "Tightens", "Opens", "Dip"}
+    words |= {f"{s}{c}" for s in ("Left", "Right") for c in ("1", "2", "3", "4", "5", "6", "HP")}
+    words |= {f"Dist{d}" for d in (40, 50, 60, 70, 80, 90, 100, 130, 150, 170, 200, 250, 300, 350)}
+    s = np.linspace(0, 3000, 1501)
+    P = np.c_[s, 120 * np.sin(s / 150) + 30 * np.sin(s / 37), 300 + 20 * np.sin(s / 200)]
+    used = {w for n in generate(P, 2.0) for w in n.text.split()}
+    assert used and used <= words, used - words
 
 
 def test_bend_maps_road_onto_the_generated_route():
