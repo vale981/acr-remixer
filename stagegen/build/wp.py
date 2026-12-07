@@ -2797,13 +2797,22 @@ def build_wp_stage(
                         V_all, rows_ = st_.terrain_v, st_.terrain_row
                         if "range" in synth_bend:
                             # the bent real terrain shows near the road there: the
-                            # strip's own sinks a little under it (cut out, it left
-                            # holes where the real terrain doesn't reach that far)
+                            # strip's own sinks under it (cut out, it left holes
+                            # where the real terrain doesn't reach that far). Only
+                            # 25 cm under, the two crossed wherever the real ground
+                            # is bumpier than the strip's smoothed copy of it (dark
+                            # netting of triangle edges beside the road): where the
+                            # real readings cover it, 1.5 m, back to 25 cm towards
+                            # the bent terrain's edge (no trench along it)
                             s_row = rows_ * stp - 40.0
                             under_ = (s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1])
                             under_ &= st_.terrain_lat <= BEND_LAT_M - 0.5
                             V_all = V_all.copy()
-                            V_all[np.unique(st_.terrain_t[under_]), 2] -= 0.25
+                            iv_ = np.unique(st_.terrain_t[under_])
+                            deep_ = st_.terrain_vcover[iv_] * np.clip(
+                                (BEND_LAT_M - 2.5 - st_.terrain_vlat[iv_]) / 6.0, 0.0, 1.0
+                            )
+                            V_all[iv_, 2] -= 0.25 + 1.25 * deep_
                         V_, T_, uv_ = sub_mesh(V_all, st_.terrain_t, st_.terrain_uv, rows_, a_, b_)
                     geoms.append(strip_geom(V_, T_, uv_, np.zeros(3)) if len(T_) else None)
                 try:

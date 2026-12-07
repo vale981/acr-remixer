@@ -31,6 +31,8 @@ class Strip:
     road_row: np.ndarray | None = None  # (M,) cross-section row of each triangle (for cutting into pieces)
     terrain_row: np.ndarray | None = None
     terrain_lat: np.ndarray | None = None  # (M,) farthest lateral offset of each terrain triangle's columns (m)
+    terrain_vlat: np.ndarray | None = None  # (N,) each terrain vertex's lateral offset (m, unsigned)
+    terrain_vcover: np.ndarray | None = None  # (N,) 0..1: the real cross-section's readings around it
 
 
 TERRAIN_UV_M = 2048.0  # terrain and ground UVs: 0..1 over this many metres, like a game terrain tile
@@ -676,6 +678,7 @@ def road_strip(
         w = w * w * (3 - 2 * w)
         G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
         Z = (1 - w) * Z + w * G
+    cover = np.zeros(L.shape)
     if section is not None:  # the real cross-section near the road
         D = np.asarray(section(s_rows, Lw), np.float64)
         # smoothed along the road (~4 m), and faded out where readings are
@@ -735,8 +738,20 @@ def road_strip(
 
     def compact(T, uv):
         used, inv = np.unique(T, return_inverse=True)
-        return V[used], inv.reshape(-1, 3), uv[used]
+        return V[used], inv.reshape(-1, 3), uv[used], used
 
-    rv, rt, ruv = compact(T_road, uv_road)
-    tv, tt, tuv = compact(T_terr, uv_terr)
-    return Strip(rv, rt, tv, tt, ruv, tuv, row_road, row_terr, lat_terr)
+    rv, rt, ruv, _ = compact(T_road, uv_road)
+    tv, tt, tuv, t_used = compact(T_terr, uv_terr)
+    return Strip(
+        rv,
+        rt,
+        tv,
+        tt,
+        ruv,
+        tuv,
+        row_road,
+        row_terr,
+        lat_terr,
+        np.abs(Lw).reshape(-1)[t_used],
+        cover.reshape(-1)[t_used],
+    )
