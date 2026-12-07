@@ -1439,6 +1439,18 @@ def build_wp_stage(
         if synth_mid_tree is not None and keep.any():  # the pieces' own trees keep off the generated road
             d_m, _ = synth_mid_tree.query(NW[keep, :2])
             keep[np.flatnonzero(keep)[d_m < 6.0]] = False
+        if layer == 0 and synth_bend.get("map") is not None and (~keep).any():
+            # the bent stretch: instances on the real terrain bent onto it go
+            # with it (grass, branches and rocks on the verges, trees by the road)
+            idx = np.flatnonzero(~keep)
+            P_b, in_b = synth_bend["map"](W[idx], lim=BEND_LAT_M - 1.0)
+            if in_b.any():
+                idx, P_b = idx[in_b], P_b[in_b]
+                ex_, _ = synth_bend["map"](W[idx] + [1.0, 0.0, 0.0])
+                NW[idx] = P_b
+                yaw[idx] = np.arctan2(ex_[:, 1] - P_b[:, 1], ex_[:, 0] - P_b[:, 0])
+                keep[idx] = True
+                rep.moved["instances bent onto the generated stretch"] += len(idx)
         if plant and layer == 0 and synth_slots["P"] is not None and (~keep).any():
             # a generated stretch: trees that fit no piece go to its free slots
             i0 = synth_slots["next"]
