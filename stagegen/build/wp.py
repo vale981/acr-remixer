@@ -3293,17 +3293,39 @@ def build_wp_stage(
 
     # ---- pacenotes
     progress(0.86, "pacenotes and mod files")
+    # a generated stretch: its notes know the cross-section beside the road
+    # (ditches) and the road's width (narrows)
+    sec_f = half_f = None
+    if synth_bend.get("section") is not None and synth_bend.get("half") is not None:
+        s_cl_ = arclength(new_cl)
+        h_cl_ = np.broadcast_to(np.asarray(synth_bend["half"], float), s_cl_.shape)
+        k_w_ = float(getattr(synth_bend.get("map"), "k", 1.0) or 1.0)
+        sec_f = synth_bend["section"]
+
+        def half_f(s, s_cl_=s_cl_, h_cl_=h_cl_, k_w_=k_w_):
+            return k_w_ * np.interp(np.asarray(s, float), s_cl_, h_cl_)
+
     for key, path in ws.tables.items():
         tpk = Package(fs.read(path))
         if key == "forward":
+            src_notes = layout.pacenotes
+            if sec_f is not None:
+                src_notes = generate(new_cl, section=sec_f, half=half_f)
             notes = [
                 W.NoteOut(float(n.s), float(getattr(n, "length", 30.0)), n.text.split())
-                for n in layout.pacenotes
+                for n in src_notes
                 if n.text.strip()
             ]
         else:
+            sec_r = half_r = None
+            if sec_f is not None:
+                L_cl_ = float(arclength(new_cl)[-1])
+                sec_r = lambda s, lat, L_=L_cl_: sec_f(L_ - np.asarray(s, float), -np.asarray(lat, float))  # noqa: E731
+                half_r = lambda s, L_=L_cl_: half_f(L_ - np.asarray(s, float))  # noqa: E731
             notes = [
-                W.NoteOut(float(n.s), 30.0, n.text.split()) for n in generate(new_cl[::-1].copy()) if n.text.strip()
+                W.NoteOut(float(n.s), 30.0, n.text.split())
+                for n in generate(new_cl[::-1].copy(), section=sec_r, half=half_r)
+                if n.text.strip()
             ]
         pay, names = W.pacenote_payload(tpk, notes)
         new_pkgs[path] = rewrite_package(tpk, {0: pay}, names)

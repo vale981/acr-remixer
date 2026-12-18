@@ -32,13 +32,45 @@ def _call(radius: float) -> str:
     return "6"
 
 
-def generate(points: np.ndarray, step: float | None = None) -> list[Pacenote]:
+def _beside(points, station, section, half, s0, s1):
+    """(inside ditch, outside ditch) of a corner from the cross-section:
+    section(s (R,), lat (R, C)) -> height above the route line (lat > 0:
+    left of the direction of travel), half(s) -> the road's half width."""
+    ss = np.arange(s0, s1 + 1e-6, 5.0)
+    if len(ss) < 2:
+        ss = np.array([s0, s1])
+    P = np.c_[[np.interp(ss, station, points[:, k]) for k in range(2)]].T
+    d = np.gradient(P, axis=0)
+    dd = np.gradient(d, axis=0)
+    turn = float(np.sum(d[:, 0] * dd[:, 1] - d[:, 1] * dd[:, 0]))  # > 0: turning left
+    inner = 1.0 if turn > 0 else -1.0
+    h = np.asarray(half(ss), float)[:, None]
+    off = np.array([0.0, 1.5, 3.0, 4.5])[None, :]
+    out = []
+    for side in (inner, -inner):
+        D = np.asarray(section(ss, side * (h + off)), float)
+        drop = np.nanmin(D[:, 1:] - D[:, :1], axis=1) if np.isfinite(D).any() else np.full(len(ss), np.nan)
+        out.append(drop)
+    din, dout = out
+    ok_in, ok_out = np.isfinite(din), np.isfinite(dout)
+    ditch_in = ok_in.sum() >= 2 and np.mean(din[ok_in] < -0.6) >= 0.4
+    ditch_out = ok_out.sum() >= 2 and np.mean(dout[ok_out] < -1.0) >= 0.4
+    return bool(ditch_in), bool(ditch_out)
+
+
+def generate(points: np.ndarray, step: float | None = None, section=None, half=None) -> list[Pacenote]:
     """Generate calls against the polyline's measured XY arclength.
 
     ``step`` remains accepted for compatibility, but is deliberately not used
     to reconstruct stations: resampled endpoints and exact tile cuts can have
     fractional intervals.
+
+    section(s, lat) -> height beside the road above its centre line (NaN
+    unknown; lat > 0 left of the direction of travel) and half(s) -> the
+    road's half width, both along the polyline: ditches beside corners
+    (DontCut for one inside, DitchOutside) and Narrows/Widens.
     """
+    points = np.asarray(points, np.float64)
     station = arclength(points)
     k = curvature(points, station, window=9)
     n = len(k)
@@ -96,6 +128,12 @@ def generate(points: np.ndarray, step: float | None = None) -> list[Pacenote]:
                     toks.append("Tightens")
                 elif a_ > 1.6 * b_:
                     toks.append("Opens")
+            if section is not None and half is not None:
+                ditch_in, ditch_out = _beside(points, station, section, half, s0, s1)
+                if ditch_in:
+                    toks.append("DontCut")
+                if ditch_out:
+                    toks.append("DitchOutside")
             corners.append((s0, s1, toks))
         i = j + 1
 
@@ -125,4 +163,19 @@ def generate(points: np.ndarray, step: float | None = None) -> list[Pacenote]:
             if any(s0 - 10 <= b and s1 + 10 >= a for s0, s1, _ in corners):
                 continue
             out.append(Pacenote(max(0.0, (a + b) / 2 - CUE_LEAD), word, "generated"))
+    # the road narrowing for good: its mean width over the next 100 m a
+    # third and 1.2 m below the last 100 m's (a real road's width readings
+    # vary a lot: anything looser called it every few hundred metres), at
+    # most every 500 m. (Widens: rare in the game's own notes, not called.)
+    if half is not None and station[-1] > 220.0:
+        grid = np.arange(0.0, station[-1], 5.0)
+        w = 2 * np.asarray(half(grid), float)
+        c = np.r_[0.0, np.cumsum(w)]
+        last = -np.inf
+        for i in range(20, len(grid) - 20):
+            b_ = (c[i] - c[i - 20]) / 20
+            a_ = (c[i + 20] - c[i]) / 20
+            if a_ < 0.7 * b_ and b_ - a_ >= 1.2 and grid[i] - last >= 500.0:
+                out.append(Pacenote(max(0.0, float(grid[i]) - CUE_LEAD), "Narrows", "generated"))
+                last = float(grid[i])
     return sorted(out, key=lambda p: p.s)

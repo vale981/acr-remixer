@@ -105,6 +105,30 @@ def test_pacenotes_in_stage_out():
     assert any(t.startswith("Dist") for t in calls), calls
 
 
+def test_pacenotes_see_ditches_and_narrows():
+    """A ditch on a corner's inside is called DontCut, on its outside
+    DitchOutside; a road losing a fifth of its width Narrows."""
+    from stagegen.pacenotes import generate
+
+    th = np.linspace(-np.pi / 2, 0, 60)  # a left turn (math frame), R 50 m
+    arc = np.c_[50 * np.cos(th), 50 + 50 * np.sin(th)]
+    lead = np.c_[np.linspace(-300, 0, 150), np.zeros(150)]
+    tail = np.c_[np.full(150, 50.0), np.linspace(50, 350, 150)]
+    xy = np.vstack([lead[:-1], arc, tail[1:]])
+    P = np.c_[xy, np.full(len(xy), 100.0)]
+
+    def ditch(side):  # lat > 0: left of travel; 1 m down from 1.5 m past the edge
+        return lambda s, lat: np.where(np.sign(lat) * side > 0, np.where(np.abs(lat) > 4.4, -1.5, 0.0), 0.0)
+
+    half = lambda s: np.full(np.shape(s), 3.0)  # noqa: E731
+    left_in = [n.text for n in generate(P, section=ditch(+1), half=half)]
+    left_out = [n.text for n in generate(P, section=ditch(-1), half=half)]
+    assert any("DontCut" in t for t in left_in) and not any("DitchOutside" in t for t in left_in), left_in
+    assert any("DitchOutside" in t for t in left_out) and not any("DontCut" in t for t in left_out), left_out
+    narrow = lambda s: np.where(np.asarray(s) < 500, 4.0, 2.6)  # noqa: E731
+    assert any(n.text == "Narrows" for n in generate(P, section=ditch(0), half=narrow))
+
+
 def test_pacenote_calls_are_the_games_words():
     """Every generated word is one the co-driver has (the game's tables)."""
     from stagegen.pacenotes import generate
