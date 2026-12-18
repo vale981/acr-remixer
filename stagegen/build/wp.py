@@ -1930,6 +1930,21 @@ def build_wp_stage(
                     put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
                     continue
                 put(c, loc, rot, kind)
+            elif layer == 0 and synth_bend.get("map") is not None:
+                # beside the source road bent onto a generated stretch: the
+                # roadside kit (marker posts, signs, log piles, spectators)
+                # goes with the road, turned with it, on the strip's ground
+                P_b, in_b = synth_bend["map"](p_m[None], lim=BEND_LAT_M - 1.0)
+                if in_b[0]:
+                    ex_b, _ = synth_bend["map"](p_m[None] + [1.0, 0.0, 0.0])
+                    loc = P_b[0].copy()
+                    if "z" in synth_bend:  # standing on the ground: on the strip's (never floating)
+                        z_b = float(synth_bend["z"](loc[None, :2])[0])
+                        if np.isfinite(z_b) and abs(loc[2] - z_b) < 2.0:
+                            loc[2] = z_b - 0.05
+                    rot = c.rot.copy() if c.rot is not None else np.zeros(3)
+                    rot[1] += np.degrees(np.arctan2(ex_b[0, 1] - P_b[0, 1], ex_b[0, 0] - P_b[0, 0]))
+                    put(c, loc, rot, f"{kind} (bent onto the generated stretch)")
 
         # PCG forest (HISM trees on PCGPartitionActors, positions relative to the
         # actor root): each tree moves with the piece owning its spot, if that
@@ -3054,6 +3069,7 @@ def build_wp_stage(
             f"synthetic ground: road {len(strip.road_t)} and terrain {len(strip.terrain_t)} triangles along the route "
             f"(the level's track tiles and backdrop give no collision)"
         )
+    n_bent_col = 0  # props' collision bent onto a generated stretch
     for m_src, m in src_meshes:
         if cfg.synthetic_ground and re.search(rb"Track\d{4}|Terrain\d{4}", m.soft_sub):
             continue
@@ -3163,6 +3179,34 @@ def build_wp_stage(
                     m_ = k == kk
                     k[np.flatnonzero(m_)[~owns(int(kk), cen[m_])]] = -1
                 ks.append(k)
+                if lay == 0 and synth_bend.get("map") is not None and (k < 0).any():
+                    # bent onto the generated stretch with its actor (see the
+                    # props above): its collision goes the same way
+                    free_ = np.flatnonzero(k < 0)
+                    in_b = synth_bend["map"](cen[free_], lim=BEND_LAT_M - 1.0)[1]
+                    if in_b.any():
+                        sel = tri[free_[in_b]]
+                        used, inv = np.unique(sel, return_inverse=True)
+                        V = synth_bend["map"](U[used])[0]
+                        if "z" in synth_bend:  # on the strip's ground, as its actor
+                            base_ = V[np.argmin(V[:, 2])]
+                            z_b = float(synth_bend["z"](base_[None, :2])[0])
+                            if np.isfinite(z_b) and abs(base_[2] - z_b) < 2.0:
+                                V[:, 2] += z_b - 0.05 - base_[2]
+                        out_meshes.append(
+                            W.MeshOut(
+                                V[:, [0, 2, 1]],
+                                inv.ravel().astype(np.uint32),
+                                m.material_ref,
+                                m.soft_pkg,
+                                m.soft_asset,
+                                m.soft_sub,
+                                m.extra,
+                                m.group,
+                            )
+                        )
+                        rep.baked_tris += len(sel)
+                        n_bent_col += 1
         for k in ks:
             for kk in np.unique(k[k >= 0]):
                 sel = tri[k == kk]
@@ -3192,6 +3236,8 @@ def build_wp_stage(
                     )
                 )
                 rep.baked_tris += len(sel)
+    if n_bent_col:
+        rep.checks.append(f"synthetic ground: {n_bent_col} props' collision bent onto the generated stretch")
     rep.baked_meshes = len(out_meshes)
     rep.checks.append(
         f"service park: {n_sp} collision meshes kept in place"
