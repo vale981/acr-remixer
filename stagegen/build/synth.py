@@ -91,8 +91,14 @@ def pacenote_plan(text: str, ds: float = 2.0):
     radius), modifiers long / short (how far it turns), tightens / opens (the
     radius changes through it), into (no straight to the next note), a number
     (a straight of that many metres), crest / dip (a rise / drop of 3 m over
-    60 m). Without into or a number, notes are 40 m apart."""
-    toks = text.replace(",", " ").split()
+    60 m). Without into or a number, notes are 40 m apart.
+
+    The game's own words work too: Left3 / Right4, LeftHP / LHP (hairpins),
+    Dist100, And (10 m to the next corner), VeryLong, OverCrest, IntoDip,
+    Jump / OverJumpSmall / OverJump (a sharper rise: 5 m over 40 m); calls
+    that don't shape the road (Caution, DontCut, KeepIn, Brake, Narrows,
+    pauses, ...) are accepted and left out."""
+    toks = [w for t in text.replace(",", " ").split() for w in _note_words(t)]
     kap: list = []
     dz: list = []
     gap = 40.0
@@ -114,10 +120,13 @@ def pacenote_plan(text: str, ds: float = 2.0):
         if t == "into":
             gap = 0.0
             continue
-        if t in ("crest", "dip"):
-            pending = 1.0 if t == "crest" else -1.0
+        if t == "and":
+            gap = 10.0
             continue
-        m = re.fullmatch(r"([lr])([1-6])", t)
+        if t in ("crest", "dip", "jump"):
+            pending = {"crest": (3.0, 60.0), "dip": (-3.0, 60.0), "jump": (5.0, 40.0)}[t]
+            continue
+        m = re.fullmatch(r"([lr])([1-6h])", t)
         if not m:
             raise ValueError(f"pacenote {toks[i - 1]!r} not understood (e.g. L4 long into R2 tightens 100 crest R5)")
         if gap:
@@ -126,15 +135,20 @@ def pacenote_plan(text: str, ds: float = 2.0):
         # the game's world is left-handed (y mirrored against these numbers):
         # positive curvature here is a right-hander there
         d = -1.0 if m.group(1) == "l" else 1.0
-        sev = int(m.group(2))
+        hairpin = m.group(2) == "h"
+        sev = 1 if hairpin else int(m.group(2))
         mods = set()
-        while i < len(toks) and toks[i].lower() in ("long", "short", "tightens", "opens"):
-            mods.add(toks[i].lower())
+        while i < len(toks) and toks[i] in ("long", "verylong", "short", "tightens", "opens"):
+            mods.add(toks[i])
             i += 1
         r_lo, r_hi = SEVERITY_RADIUS[sev]
-        r = (r_lo + r_hi) / 2
-        ang = np.radians(110.0 if sev <= 2 else 60.0)
-        ang *= 1.6 if "long" in mods else (0.5 if "short" in mods else 1.0)
+        r = 12.0 if hairpin else (r_lo + r_hi) / 2
+        # a hairpin turns 135°: a full 170° put its legs too close together
+        # for the ground beside them (the road may not come back near itself)
+        ang = np.radians(135.0 if hairpin else (110.0 if sev <= 2 else 60.0))
+        ang *= {"verylong": 2.2, "long": 1.6, "short": 0.5}.get(
+            next((x for x in ("verylong", "long", "short") if x in mods), ""), 1.0
+        )
         arc = r * ang
         ramp = min(max(0.25 * arc, 10.0), 60.0)
         n_r, n_c = max(int(ramp / ds), 1), max(int((arc - ramp) / ds), 1)
@@ -143,12 +157,63 @@ def pacenote_plan(text: str, ds: float = 2.0):
         kap.extend(seg)
         dz.extend([0.0] * len(seg))
         if pending is not None:  # the rise / drop right after the corner
-            n = int(60.0 / ds)
+            h_, L_ = pending
+            n = int(L_ / ds)
             kap.extend([0.0] * n)
-            dz.extend(list(pending * 3.0 * np.sin(np.linspace(0.0, np.pi, n))))
+            dz.extend(list(h_ * np.sin(np.linspace(0.0, np.pi, n))))
             pending = None
     straight(40.0)
     return np.array(kap), np.array(dz)
+
+
+# the game's pacenote words -> pacenote_plan's (None: no effect on the road)
+_NOTE_SAME = {"into", "and", "long", "verylong", "short", "tightens", "opens", "crest", "dip"}
+_NOTE_ALIAS = {
+    "overcrest": "crest",
+    "intodip": "dip",
+    "jump": "jump",
+    "jumpsmall": "jump",
+    "overjump": "jump",
+    "overjumpsmall": "jump",
+    "jumpbig": "jump",
+    "overbigjump": "jump",
+    "tightenslate": "tightens",
+    "openslate": "opens",
+}
+
+
+# the game's calls that don't shape the road (lowercase, from its tables)
+_NOTE_IGNORED = set(
+    """caution dontcut keepin keepout keepleft keepright keepmiddle brake heavybrake slowdown late sudden
+    narrows narrowsoutside widens overbumps overbump bumps ditchinside ditchoutside cut smallcut bigcut
+    overbridge badcamber inside over logsinside logsoutside ongravel onasphalt slippery uphill downhill
+    throughgate throughtunnel atjunction atthejunction junction afterjunction gostraight goleft goright
+    stopatmarshals finish afterfinish afterend atthehouse kinks jumpmaybe""".split()
+)
+# corners the game names in words: -> (direction letter, severity, modifier)
+_NOTE_CORNERS = {"flat": ("6", None), "kink": ("6", "short"), "square": ("2", "short"), "acutehp": ("h", None)}
+
+
+def _note_words(tok: str) -> list[str]:
+    """One written word -> pacenote_plan's words (empty: no effect on the road)."""
+    t = tok.lower()
+    if t.replace(".", "", 1).isdigit() or t in _NOTE_SAME:
+        return [t]
+    if t in _NOTE_ALIAS:
+        return [_NOTE_ALIAS[t]]
+    if t in _NOTE_IGNORED or re.fullmatch(r"pause[0-9.]+s(_reset)?|tighten[1-6]|kinksstarting(left|right)", t):
+        return []
+    m = re.fullmatch(r"dist(\d+)", t)
+    if m:
+        return [m.group(1)]
+    m = re.fullmatch(r"(l|r|left|right)(hp|openhp|[1-6])", t)
+    if m:
+        return [m.group(1)[0] + ("h" if m.group(2).endswith("hp") else m.group(2))]
+    m = re.fullmatch(r"(left|right)(flat|kink|square|acutehp)", t)
+    if m:
+        sev, mod = _NOTE_CORNERS[m.group(2)]
+        return [m.group(1)[0] + sev] + ([mod] if mod else [])
+    raise ValueError(f"pacenote {tok!r} not understood (e.g. L4 long into R2 tightens 100 crest R5)")
 
 
 def _curvature_plan(length: float, rng, mix: dict, ds: float):

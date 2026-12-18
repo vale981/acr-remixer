@@ -2015,9 +2015,10 @@ impl eframe::App for App {
                                     .desired_width(320.0),
                             )
                             .on_hover_text(
-                                "Write the road: L/R 1-6, long, short, tightens, opens, into, \
-                                 straights in metres, crest, dip. Empty: corners from the mix below \
-                                 and Length.",
+                                "Write the road: L/R 1-6 or HP, long, short, tightens, opens, into, \
+                                 straights in metres, crest, dip, jump. The game's own words work \
+                                 too (Left4, Dist100, OverCrest, Caution, DontCut ...). Empty: \
+                                 corners from the mix below and Length.",
                             );
                         });
                         // the corner mix only applies without pacenotes

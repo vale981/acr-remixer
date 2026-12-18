@@ -105,6 +105,23 @@ def test_pacenotes_in_stage_out():
     assert any(t.startswith("Dist") for t in calls), calls
 
 
+def test_pacenotes_in_the_games_words():
+    """Notes as the game writes them (Left4, Dist100, OverCrest, RightHP,
+    Caution, DontCut ...) shape the same road as the short form."""
+    import pytest
+
+    from stagegen.build.synth import generate_middle
+    from stagegen.pacenotes import generate
+
+    txt = "Left4 Long Dist100 Right2 OverCrest Dist150 Caution LeftHP DontCut Dist200 Right3 And RightFlat"
+    P = generate_middle(np.array([0, 0, 300.0]), 0.0, 0.0, 0, seed=1, notes=txt)
+    calls = [n.text for n in generate(P, 2.0)]
+    corner = lambda t: next((w for w in t.split() if w.startswith(("Left", "Right"))), None)  # noqa: E731
+    assert [corner(t) for t in calls if corner(t)] == ["Left4", "Right2", "LeftHP", "Right3", "Right6"], calls
+    with pytest.raises(ValueError):
+        generate_middle(np.array([0, 0, 300.0]), 0.0, 0.0, 0, seed=1, notes="Lft4 100 R2")
+
+
 def test_pacenotes_see_ditches_and_narrows():
     """A ditch on a corner's inside is called DontCut, on its outside
     DitchOutside; a road losing a fifth of its width Narrows."""

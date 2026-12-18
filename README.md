@@ -164,7 +164,13 @@ ruts, edges and kerbs), bent onto them.
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a
-  number (a straight of that many metres), `crest`, `dip`.
+  number (a straight of that many metres), `crest`, `dip`, `jump`; `LHP` /
+  `RHP` for hairpins. The game's own words work too, so its notes can be
+  pasted: `Left4 Long Dist100 Right2 OverCrest Caution LeftHP DontCut`
+  (calls that don't shape the road, like `Caution` or `DontCut`, are
+  skipped). The stage's own notes are made from the built road: corners,
+  distances, crests and dips, and on a generated stretch `DontCut`,
+  `DitchOutside` and `Narrows` from the real ground beside it.
 - **Road width:** its mean width (0 = the stage's own: its real road,
   bent onto the new corners; a width scales that road sideways, the ground
   beside it moving out).
