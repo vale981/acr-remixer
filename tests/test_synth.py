@@ -122,6 +122,12 @@ def test_character_shapes_the_road_and_stats_show_it():
         return sum(road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=s, character=ch))["crests"] for s in (1, 2, 3))
 
     assert crests(2.0) > crests(0.0)
+
+    def jumps(per_km):
+        ch = Character.parse(jumps=per_km)
+        return sum(road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=s, character=ch))["jumps"] for s in (1, 2, 3))
+
+    assert jumps(0.0) == 0 and jumps(2.0) > 0
     assert twisty["corners_per_km"] > base["corners_per_km"]
     assert twisty["straight_mean_m"] < base["straight_mean_m"]
     assert flat["climb_m"] < 1 and flat["max_grade_pct"] < 0.5
@@ -142,6 +148,7 @@ def test_character_tag_in_the_stage_name():
     assert _char_tag(N(straights="", alternate=None, hills=None, crests=None)) == ""
     assert _char_tag(N(straights="25-160", alternate=0.7, hills=1.0, crests=1.0)) == ""
     assert _char_tag(N(straights="10-60", alternate=0.8, hills=1.0, crests=None)) == "XFE3115C1"
+    assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, jumps=1.0)) == "X1B99877C"
 
 
 def test_pacenotes_in_the_games_words():

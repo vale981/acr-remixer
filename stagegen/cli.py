@@ -170,6 +170,8 @@ def _char_tag(a) -> str:
     the same), else ""."""
     ch = _character(a)
     text = f"{ch.straight_min:.0f}-{ch.straight_max:.0f}|{ch.alternate:.2f}|{ch.hills:.2f}|{ch.crests:.1f}"
+    if ch.jumps > 0:  # (only then: the names from before jumps stay)
+        text += f"|J{ch.jumps:.1f}"
     return "" if text == "25-160|0.70|1.00|1.0" else "X" + _fnv_tag(text)
 
 
@@ -182,6 +184,7 @@ def _character(a):
         getattr(a, "alternate", None),
         getattr(a, "hills", None),
         getattr(a, "crests", None),
+        getattr(a, "jumps", None),
     )
 
 
@@ -957,6 +960,13 @@ def main(argv=None):
         default=None,
         metavar="PER_KM",
         help="generated road: crests the co-driver calls, per km (default 1; 0: none)",
+    )
+    b.add_argument(
+        "--jumps",
+        type=float,
+        default=None,
+        metavar="PER_KM",
+        help="generated road: jumps per km (default 0)",
     )
     b.add_argument(
         "--code",

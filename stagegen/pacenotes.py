@@ -25,6 +25,9 @@ CUE_LEAD = 40.0  # trigger the call this far before the corner starts
 # 0.0018 calls about as many as the game's own notes on Hafren South, North,
 # Elatia and Bollene: 46 of 58; 0.0025 called 19)
 CREST_VC = 0.0018
+# a jump: a crest sharper than this (Vargasen and Fredriksberg call 11 jumps
+# where 0.005 finds 13; the other stages, without jumps, none)
+JUMP_VC = 0.005
 # distance calls the co-driver has (tokens Dist40 ... Dist350 in the game's tables)
 DISTS = (40, 50, 60, 70, 80, 90, 100, 130, 150, 170, 200, 250, 300, 350)
 
@@ -95,10 +98,9 @@ def generate(points: np.ndarray, step: float | None = None, section=None, half=N
     g = smooth(grade(points, station, 9), 9)
     vc = np.gradient(g, station) if len(g) > 1 else np.zeros_like(g)
     crests = [(float(station[i]), float(station[j])) for i, j in runs(vc < -CREST_VC)]
+    # a sharp crest is a jump (OverJumpSmall, the game's most common jump call)
+    crest_word = ["OverJumpSmall" if vc[i : j + 1].min() < -JUMP_VC else "OverCrest" for i, j in runs(vc < -CREST_VC)]
     dips = [(float(station[i]), float(station[j])) for i, j in runs(vc > 0.004)]
-
-    def hits(spans, a, b):
-        return any(s0 <= b and s1 >= a for s0, s1 in spans)
 
     corners: list[tuple[float, float, list[str]]] = []  # (start_s, end_s, tokens)
     corner = np.abs(k) > CORNER_K
@@ -123,8 +125,10 @@ def generate(points: np.ndarray, step: float | None = None, section=None, half=N
                 toks.append("Long")
             elif L < 25:
                 toks.append("Short")
-            if hits(crests, s0, s1):
-                toks.append("OverCrest")
+            # (within 10 m, as the straights' calls leave them to the corner)
+            hit_ = [w for (c0, c1), w in zip(crests, crest_word) if c0 <= s1 + 10 and c1 >= s0 - 10]
+            if hit_:
+                toks.append("OverJumpSmall" if "OverJumpSmall" in hit_ else "OverCrest")
             if len(ak) >= 6 and L >= 40:  # radius changing through the corner
                 third = len(ak) // 3
                 a_, b_ = ak[:third].max(), ak[-third:].max()
@@ -162,8 +166,8 @@ def generate(points: np.ndarray, step: float | None = None, section=None, half=N
             d = max(x for x in DISTS if x <= gap)
             out.append(Pacenote(max(0.0, s1 - CUE_LEAD + 5.0), f"Dist{d}", "generated"))
     # crests and dips on the straights (in a corner they're part of its call)
-    for spans, word in ((crests, "OverCrest"), (dips, "Dip")):
-        for a, b in spans:
+    for spans, words in ((crests, crest_word), (dips, ["Dip"] * len(dips))):
+        for (a, b), word in zip(spans, words):
             if any(s0 - 10 <= b and s1 + 10 >= a for s0, s1, _ in corners):
                 continue
             out.append(Pacenote(max(0.0, (a + b) / 2 - CUE_LEAD), word, "generated"))

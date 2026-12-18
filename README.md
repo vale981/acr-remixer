@@ -163,10 +163,10 @@ ruts, edges and kerbs), bent onto them.
   draws another road with the same settings.
 - **Character:** *Straights* (the length of the straights between corners;
   short ones make a twisty road), how often corners *change direction*,
-  *hills* (0 flat, 1 the default, 2 twice as steep) and *crests per km*
-  (the ones the co-driver calls; default 1). The build log shows
-  what came out: corners per km and by severity, hairpins, straights,
-  crests, climb and descent, the steepest grade.
+  *hills* (0 flat, 1 the default, 2 twice as steep), *crests per km* (the
+  ones the co-driver calls; default 1) and *jumps per km* (default 0). The
+  build log shows what came out: corners per km and by severity, hairpins,
+  straights, crests and jumps, climb and descent, the steepest grade.
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a

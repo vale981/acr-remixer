@@ -117,6 +117,8 @@ struct Prefs {
     gen_hills: f32,
     /// generated road: crests the co-driver calls, per km (`--crests`)
     gen_crests: f32,
+    /// generated road: jumps per km (`--jumps`)
+    gen_jumps: f32,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -177,6 +179,7 @@ impl Default for Prefs {
             gen_alternate: 0.7,
             gen_hills: 1.0,
             gen_crests: 1.0,
+            gen_jumps: 0.0,
             forest: true,
             grass: true,
             foliage: true,
@@ -302,10 +305,15 @@ fn fnv_tag(text: &str) -> String {
 /// The text of a generated road's character, as the backend's _char_tag
 /// writes it ("25-160|0.70|1.00|1.0").
 fn char_text(p: &Prefs) -> String {
-    format!(
+    let mut t = format!(
         "{:.0}-{:.0}|{:.2}|{:.2}|{:.1}",
         p.gen_straight_min, p.gen_straight_max, p.gen_alternate, p.gen_hills, p.gen_crests
-    )
+    );
+    if p.gen_jumps > 0.0 {
+        // (only then, as the backend: the names from before jumps stay)
+        t.push_str(&format!("|J{:.1}", p.gen_jumps));
+    }
+    t
 }
 
 /// = backend _char_tag: "X" + its FNV tag when not the default, else "".
@@ -1443,6 +1451,8 @@ impl App {
                     format!("{:.2}", p.gen_hills),
                     "--crests".into(),
                     format!("{:.1}", p.gen_crests),
+                    "--jumps".into(),
+                    format!("{:.1}", p.gen_jumps),
                 ]);
             }
         } else {
@@ -2112,6 +2122,12 @@ impl eframe::App for App {
                                     .custom_formatter(|v, _| format!("{v:.1}")),
                             )
                             .on_hover_text("Crests the co-driver calls (default 1 per km; 0: none)");
+                            ui.add(
+                                egui::Slider::new(&mut p.gen_jumps, 0.0..=3.0)
+                                    .text("jumps per km")
+                                    .custom_formatter(|v, _| format!("{v:.1}")),
+                            )
+                            .on_hover_text("Sharper crests, called as jumps (default 0)");
                         });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
@@ -2728,6 +2744,16 @@ mod tests {
         p.gen_straight_max = 60.0;
         p.gen_alternate = 0.8;
         assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_gen1L3000XFE3115C1"));
+        // jumps only extend the text when on: X1B99877C = "25-160|0.70|1.00|1.0|J1.0"
+        let q = Prefs {
+            stage: "WalesS4HafrenSouth".into(),
+            out_dir: "out".into(),
+            length_m: 3000.0,
+            generated: true,
+            gen_jumps: 1.0,
+            ..Default::default()
+        };
+        assert!(build_dir(&q, 1).ends_with("WalesS4HafrenSouth_gen1L3000X1B99877C"));
     }
 
     fn lines(input: &[u8]) -> Vec<String> {

@@ -90,8 +90,8 @@ def pacenote_plan(text: str, ds: float = 2.0):
     height offsets every ds m). Notes: L1..L6 / R1..R6 (the severity sets the
     radius), modifiers long / short (how far it turns), tightens / opens (the
     radius changes through it), into (no straight to the next note), a number
-    (a straight of that many metres), crest / dip (a rise / drop of 3 m over
-    60 m). Without into or a number, notes are 40 m apart.
+    (a straight of that many metres), crest / dip (a rise / drop of 2.5 m over
+    90 m), jump (5 m over 40 m). Without into or a number, notes are 40 m apart.
 
     The game's own words work too: Left3 / Right4, LeftHP / LHP (hairpins),
     Dist100, And (10 m to the next corner), VeryLong, OverCrest, IntoDip,
@@ -124,7 +124,7 @@ def pacenote_plan(text: str, ds: float = 2.0):
             gap = 10.0
             continue
         if t in ("crest", "dip", "jump"):
-            pending = {"crest": (3.0, 60.0), "dip": (-3.0, 60.0), "jump": (5.0, 40.0)}[t]
+            pending = {"crest": (2.5, 90.0), "dip": (-2.5, 90.0), "jump": (5.0, 40.0)}[t]  # (a jump: sharper)
             continue
         m = re.fullmatch(r"([lr])([1-6h])", t)
         if not m:
@@ -222,15 +222,17 @@ class Character:
     between corners (m, drawn evenly from min to max), the share of corners
     turning the other way than the one before, and how hilly it is (1: the
     default climbs, crests and dips; 0: flat, 2: twice as steep, within
-    MAX_GRADE), and crests per km (a rise of 1.5-2.5 m over 60-90 m on the
-    road: the smooth profile alone gave none the co-driver calls, where the
-    game's own stages have about one per km)."""
+    MAX_GRADE), crests per km (a rise of 2-2.5 m over 70-90 m on the road: the
+    smooth profile alone gave none the co-driver calls, where the game's own
+    stages have about one per km) and jumps per km (sharper, called as
+    jumps; the game's Swedish stages have them)."""
 
     straight_min: float = 25.0
     straight_max: float = 160.0
     alternate: float = 0.7
     hills: float = 1.0
     crests: float = 1.0
+    jumps: float = 0.0
 
     @classmethod
     def parse(
@@ -239,9 +241,14 @@ class Character:
         alternate: float | None = None,
         hills: float | None = None,
         crests: float | None = None,
+        jumps: float | None = None,
     ) -> Character:
         """straights '25-160' (m); the others as given (None: the default)."""
         ch = cls()
+        if jumps is not None:
+            if jumps < 0:
+                raise ValueError("jumps: per km, 0 or more")
+            ch.jumps = float(jumps)
         if crests is not None:
             if crests < 0:
                 raise ValueError("crests: per km, 0 or more")
@@ -327,13 +334,24 @@ def generate_middle(
         g = g * ch.hills
         if planned is None and ch.crests > 0:
             # crests the co-driver calls, about ch.crests per km: a rise of
-            # 2-3 m over 50-70 m, added to the grade (the limit below holds)
+            # 2-2.5 m over 70-90 m (sharper ones read as jumps), added to the
+            # grade (the limit below holds)
             s_c = 100.0 + rng.exponential(1000.0 / ch.crests)
             while s_c < len(g) * ds - 150.0:
-                L_c, h_c = rng.uniform(50.0, 70.0), rng.uniform(2.0, 3.0)
+                L_c, h_c = rng.uniform(70.0, 90.0), rng.uniform(2.0, 2.5)
                 i0, i1 = int(s_c / ds), int((s_c + L_c) / ds)
                 g[i0:i1] += h_c * np.pi / L_c * np.cos(np.linspace(0.0, np.pi, i1 - i0))
                 s_c += L_c + 100.0 + rng.exponential(1000.0 / ch.crests)
+        if planned is None and ch.jumps > 0:
+            # jumps, about ch.jumps per km: a sharper rise of 1.6-2.2 m over
+            # 26-34 m (its own random draws: no jumps, the same road as before)
+            rng_j = np.random.default_rng(seed * 7919 + k)
+            s_c = 150.0 + rng_j.exponential(1000.0 / ch.jumps)
+            while s_c < len(g) * ds - 150.0:
+                L_c, h_c = rng_j.uniform(26.0, 34.0), rng_j.uniform(1.6, 2.2)
+                i0, i1 = int(s_c / ds), int((s_c + L_c) / ds)
+                g[i0:i1] += h_c * np.pi / L_c * np.cos(np.linspace(0.0, np.pi, i1 - i0))
+                s_c += L_c + 150.0 + rng_j.exponential(1000.0 / ch.jumps)
         g = np.clip(g, -MAX_GRADE, MAX_GRADE)
         n = len(g)
         w0 = np.clip(1.0 - np.arange(n) * ds / 80.0, 0.0, 1.0)  # starts with the incoming grade
@@ -376,7 +394,7 @@ def road_stats(P: np.ndarray) -> dict:
     s = arclength(P)
     notes = [n.text.split() for n in generate(P, 2.0)]
     sev = {k: 0 for k in ("HP", "1", "2", "3", "4", "5", "6")}
-    dists, crests, dips = [], 0, 0
+    dists, crests, jumps, dips = [], 0, 0, 0
     for toks in notes:
         for t in toks:
             m = re.fullmatch(r"(?:Left|Right)(HP|[1-6])", t)
@@ -384,6 +402,8 @@ def road_stats(P: np.ndarray) -> dict:
                 sev[m.group(1)] += 1
             elif t.startswith("Dist") and t[4:].isdigit():
                 dists.append(int(t[4:]))
+            elif t == "OverJumpSmall":
+                jumps += 1
             elif t == "OverCrest":
                 crests += 1
             elif t == "Dip":
@@ -402,6 +422,7 @@ def road_stats(P: np.ndarray) -> dict:
         "straight_mean_m": round(float(np.mean(dists)), 0) if dists else 0,
         "straight_longest_m": max(dists) if dists else 0,
         "crests": crests,
+        "jumps": jumps,
         "dips": dips,
         "climb_m": round(float(dz[dz > 0].sum()), 0),
         "descent_m": round(float(-dz[dz < 0].sum()), 0),
@@ -419,7 +440,7 @@ def stats_line(st: dict) -> str:
         f"{smf[0]}/{smf[1]}/{smf[2]}; hairpins {sv['HP']}, "
         + " ".join(f"{k}:{sv[k]}" for k in ("1", "2", "3", "4", "5", "6"))
         + f"), straights {st['straight_mean_m']:.0f} m on average (longest {st['straight_longest_m']} m), "
-        f"{st['crests']} crests, {st['dips']} dips, climb {st['climb_m']:.0f} m / descent "
+        f"{st['crests']} crests, {st['jumps']} jumps, {st['dips']} dips, climb {st['climb_m']:.0f} m / descent "
         f"{st['descent_m']:.0f} m, max grade {st['max_grade_pct']} %, heights within {st['height_range_m']:.0f} m"
     )
 
