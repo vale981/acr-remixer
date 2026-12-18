@@ -226,4 +226,70 @@ LoopAsync(1000, function()
     end
     return false
 end)
+
+-- launch straight onto a stage: ../launch.txt ("stage=<track variant row>",
+-- written by the host before it starts the game, used once). Through the
+-- game's own menu state machines: the logos and the splash screen move on
+-- (FSM_UserSelection), the main menu's quick start (FSM_MainPCClient
+-- "QuickGoToTrack": a Single Stage that skips its setup screens) runs, and
+-- the track the game then picks itself (GarageComponent.SelectTrackVariant,
+-- PlayerRaceConfigurationComponent.ServerSetTrack) is swapped for the
+-- requested one. Car, weather and options: the last Single Stage's.
+local LAUNCH = here .. "../launch.txt"
+local launch_stage, launch_fired, launch_at = nil, false, 0
+do
+    local f = io.open(LAUNCH, "r")
+    if f then
+        local txt = f:read("*a") or ""
+        f:close()
+        os.remove(LAUNCH)
+        launch_stage = txt:match("stage=(%S+)")
+        print("[StageTest] launch request: " .. tostring(launch_stage) .. "\n")
+    end
+end
+
+local function fsm_fire(cls, trigger)
+    for _, fsm in ipairs(insts(cls)) do
+        local key = { Type = 1, Value = FName(trigger) } -- 1: a state transition
+        local ok, can = pcall(function() return fsm:IsValidTransition(key) end)
+        if ok and can then
+            local done_ok, err = pcall(function() fsm:Trigger(key) end)
+            print(string.format("[StageTest] launch: %s %s %s\n", cls, trigger, done_ok and "" or tostring(err)))
+            return done_ok
+        end
+    end
+    return false
+end
+
+local function swap_track(where, param)
+    if not (launch_stage and launch_fired and os.time() - launch_at <= 90) then return end
+    local ok, err = pcall(function() param:set(FName(launch_stage)) end)
+    print(string.format("[StageTest] launch: %s -> %s %s\n", where, launch_stage, ok and "" or tostring(err)))
+end
+
+if launch_stage then
+    for _, path in ipairs({ "/Script/acr.GarageComponent:SelectTrackVariant",
+        "/Script/acr.PlayerRaceConfigurationComponent:ServerSetTrack" }) do
+        local ok, err = pcall(function()
+            RegisterHook(path, function(_, track) swap_track(path:match(":(.*)"), track) end)
+        end)
+        print(string.format("[StageTest] launch: hook %s %s\n", path, ok and "set" or tostring(err)))
+    end
+    LoopAsync(500, function()
+        if not warm() then return false end
+        if launch_fired then return true end
+        ExecuteInGameThread(function()
+            if launch_fired then return end
+            fsm_fire("FSM_UserSelection_C", "Proceed")
+            fsm_fire("FSM_UserSelection_C", "UserSelected")
+            if fsm_fire("FSM_MainPCClient_C", "QuickGoToTrack") then
+                launch_fired, launch_at = true, os.time()
+                local pc = controller()
+                local lib = StaticFindObject("/Script/acr.Default__AcrGameUtilsFunctionLibrary")
+                pcall(function() lib:GetPlayerRaceConfigurationComponent(pc):ServerSetTrack(FName(launch_stage)) end)
+            end
+        end)
+        return false
+    end)
+end
 print("[StageTest] loaded\n")
