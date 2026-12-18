@@ -383,14 +383,19 @@ Estimate: weeks after a successful feasibility test.
   most 1.5 m above the route line; where the road itself is higher, it falls
   back to the filler 8 m below and reports an 8 m pit. It should find the
   road surface first.
-- **Floating terrain slivers on Greece**: strips of hillside and dark streaks
-  in the sky (Elatia, 1.0 and 1.3 km). On Hafren South hiding the background
-  meshes fixed this; Greece has distant terrain the filter doesn't catch.
+- **Floating terrain slivers on Greece**: fixed 2026-12-18. A 2.2 km
+  mountain (SM_GreElaMountA) was read as a small prop (its component has
+  another property before the mesh) and stayed floating where it was. On
+  Hafren South the same kind of sheets were the service park's terrain:
+  stages now go east of it, and its terrain shows only near the park.
+  Way to find such things: tools/acr_tour.py --width 1920, hide one kind of
+  mesh at a time, or query component bounds along the view in the game.
 - **acr_autotest's automatic menu path** stalls at the title screen now and
-  then ("title screen does not react"), and doesn't check which stage Free
-  Practice loaded: a wrong stage gave a tour of empty space. Ideas: retry
-  with a timeout and a keyboard fallback, wait for the loading screen to end,
-  have the StageTest mod report the loaded level and abort on a mismatch.
+  then and doesn't check which stage Free Practice loaded. Mostly replaced
+  (2026-12-18) by the game's own quick start through its menu state
+  machines (tools/acr_launch.py, acr_tour.py --quick): no menus, the
+  requested stage, clear weather at noon. Still to do: check the loaded
+  world and abort on a mismatch; skip the logos earlier than 20 s.
 - **Barrier tape** is hidden for now (`WPConfig.tapes = "hide"`): each tape
   hangs from one pole and ends at the next, so poles moved by different
   pieces (or parked) stretch it across the map. Proper fix: move pole chains
