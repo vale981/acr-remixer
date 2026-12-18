@@ -458,12 +458,17 @@ def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp
         w = 1.0 / np.maximum(d, 1.0) ** 2
         z_near = (R[idx, 2] * w).sum(1) / w.sum(1)
         near = np.clip((d[:, 0] - 20.0) / 60.0, 0.0, 1.0)
-        far = np.clip((d[:, 0] - 200.0) / 1500.0, 0.0, 1.0)
+        # hills rising to a ridge ~900 m out, then the land falls away: rising
+        # all the way, the generated ground's edge (its tiles reach ~2 km) was
+        # its highest point, a flat-topped wall on the horizon
+        ridge = np.clip((d[:, 0] - 200.0) / 700.0, 0.0, 1.0)
+        fade = np.clip(1.0 - (d[:, 0] - 900.0) / 800.0, 0.0, 1.0)
         return (
             z_near
             + near_amp * near * relief(xy)
-            + hill_amp * far * (0.6 + hills(xy))
-            + 0.02 * np.maximum(d[:, 0] - 200.0, 0.0) * far
+            + hill_amp * ridge * fade * (0.6 + hills(xy))
+            + 0.02 * np.clip(d[:, 0] - 200.0, 0.0, 700.0) * ridge
+            - 0.1 * np.maximum(d[:, 0] - 900.0, 0.0)
         )
 
     return H

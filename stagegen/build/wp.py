@@ -1654,14 +1654,18 @@ def build_wp_stage(
             )
             cl_s = arclength(new_cl)
             mid_ = new_cl[(cl_s >= a_s) & (cl_s <= b_s)]
-            lo_, hi_ = mid_[:, :2].min(0) - 70.0, mid_[:, :2].max(0) + 70.0
+            lo_, hi_ = mid_[:, :2].min(0) - 270.0, mid_[:, :2].max(0) + 270.0
             rng_ = np.random.default_rng(int(cfg.synthetic_range[1]) % 9973)
             Q = qmc.PoissonDisk(2, radius=6.0 / float(max(hi_ - lo_)), seed=rng_).fill_space()
             Q = lo_ + Q * float(max(hi_ - lo_))
             d_all, _ = cKDTree(resample(new_cl, 2.0)[:, :2]).query(Q)
             d_mid, _ = cKDTree(mid_[:, :2]).query(Q)
-            ok_ = (d_all >= 7.0) & (d_mid <= 60.0) & (d_mid <= d_all + 1.0)
-            ok_ &= rng_.random(len(Q)) < np.clip((d_all - 7.0) / 25.0, 0.15, 1.0)  # sparser near the road
+            # out to 250 m: within 60 m only, the hillsides beyond were bare
+            # grass, a flat-topped wall closing the view
+            ok_ = (d_all >= 7.0) & (d_mid <= 250.0) & (d_mid <= d_all + 1.0)
+            dens_ = np.clip((d_all - 7.0) / 25.0, 0.15, 1.0)  # sparser near the road
+            dens_ = np.where(d_all > 60.0, 0.6, dens_)  # and a little on the hillsides
+            ok_ &= rng_.random(len(Q)) < dens_
             Q = Q[ok_]
             zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
             zf = np.where(np.isfinite(zf), zf, H0(Q))
