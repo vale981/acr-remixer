@@ -51,6 +51,14 @@ class Collision:
     up: np.ndarray  # (T,) up component of the unit normal in the game's winding (> 0: faces up)
     materials: list[str]  # per mesh: physical material short name
     actors: list[str]  # per mesh: short source actor name
+    _box: tuple | None = field(default=None, repr=False)  # (xy min, xy max, of tris) per triangle, for probe
+
+    def box(self):
+        """Per triangle xy bounds, computed once (probe runs ~100 times over
+        millions of triangles: recomputing them took most of the drive check)."""
+        if self._box is None or self._box[2] is not self.tris:
+            self._box = (self.tris[:, :, :2].min(1), self.tris[:, :, :2].max(1), self.tris)
+        return self._box[:2]
 
 
 def material_names(pk, refs) -> dict[int, str]:
@@ -106,7 +114,7 @@ def probe(col: Collision, Q: np.ndarray, zref: np.ndarray, above: float = 1.5):
     T = col.tris
     # only triangles near the query points
     lo, hi = Q.min(0) - 1.0, Q.max(0) + 1.0
-    tlo, thi = T[:, :, :2].min(1), T[:, :, :2].max(1)
+    tlo, thi = col.box()
     near = np.all(thi >= lo, 1) & np.all(tlo <= hi, 1)
     sel0 = np.flatnonzero(near)
     T = T[sel0]
