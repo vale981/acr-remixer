@@ -1219,6 +1219,30 @@ def build_wp_stage(
         conf = np.clip((40.0 - hd(q)) / 28.0, 0.0, 1.0)
         return np.where(conf > 0, h, np.nan), conf
 
+    _road_tris: dict = {}
+
+    def road_tris(g):
+        """A rigid group's road collision triangles (T,3,3) in the new layout:
+        its track tiles' road surface (its stretch with slack, the road's width)."""
+        if id(g) not in _road_tris:
+            out_ = []
+            for k_src, m in src_meshes:
+                if k_src != pieces[g[0]].src or not re.search(rb"Track\d{4}", m.soft_sub) or len(m.indices) < 3:
+                    continue
+                T_ = m.vertices[:, [0, 2, 1]].astype(np.float64)[m.indices.reshape(-1, 3)]
+                d_, ix_ = assign.query(T_.mean(1)[:, :2], k_src)
+                s_ = source_station[ix_]
+                for k in g:
+                    sel = (
+                        (d_ < ROAD_HALF + 2.0)
+                        & (s_ >= pieces[k].sa - cfg.range_ext)
+                        & (s_ <= pieces[k].sb + cfg.range_ext)
+                    )
+                    if sel.any():
+                        out_.append(to_new(k, T_[sel].reshape(-1, 3)).reshape(-1, 3, 3))
+            _road_tris[id(g)] = np.vstack(out_) if out_ else np.zeros((0, 3, 3))
+        return _road_tris[id(g)]
+
     def seam_dz(j, P_new_m):
         """Vertical correction (m) for points of piece j at new-layout positions:
         blended towards every piece whose road is about as near (Voronoi edge).
@@ -1237,6 +1261,9 @@ def build_wp_stage(
         # (an infinite distance gives w = 0, as the exact one would)
         reach = float(d_j.max()) + 2.0 * cfg.seam_width
         lo_p, hi_p = P[:, :2].min(0), P[:, :2].max(0)
+        dz_road, i_road = tree_new[j].query(P[:, :2])
+        on_road = np.abs(P[:, 2] - piece_new_z[j][i_road]) < 0.6
+        dz_rr = np.zeros(len(P))  # road surface towards the other piece's road, where they overlap
         # once per other rigid group (its members share one terrain; blending
         # towards each member counted it several times), at its nearest road;
         # j's own group has the same terrain: nothing to blend
@@ -1259,15 +1286,24 @@ def build_wp_stage(
             ok = np.isfinite(zb)
             idx = np.flatnonzero(near)[ok]
             dz[idx] += w[idx] * conf[ok] * (zb[ok] - P[idx, 2]) / 2.0
+            # where both roads overlap (a join), their surfaces differ by their
+            # banking only: each goes half way at the boundary, fading out over
+            # 30 m (the 4 m terrain grid is too coarse for the camber; without
+            # this, steps of 10-16 cm under the wheels at repeated pieces' joins)
+            w_r = np.clip(1.0 - (d_b - d_j) / 30.0, 0.0, 1.0)
+            rr = np.flatnonzero(on_road & (w_r > 0))
+            if len(rr):
+                ov = surface_over(road_tris(g), P[rr])
+                c = np.where(np.isfinite(ov), np.clip((0.6 - np.abs(ov)) / 0.3, 0.0, 1.0), 0.0)
+                w_s = w_r[rr] * w_r[rr] * (3 - 2 * w_r[rr])
+                dz_rr[rr] += np.where(c > 0, w_s * c * ov / 2.0, 0.0)
         # the road surface itself stays where the route is (the spline does not
         # move): pulling it towards the other piece's terrain (which beyond its
         # end follows its own road on) lifted the road up to 7 m after a join
         # between two levels; full blending from 10 m beside the road. Terrain
         # above or below the road there (not road surface) is blended as before.
-        dz_road, i_road = tree_new[j].query(P[:, :2])
-        on_road = np.abs(P[:, 2] - piece_new_z[j][i_road]) < 0.6
         keep_road = np.clip((dz_road - ROAD_HALF) / 10.0, 0.0, 1.0)
-        return np.where(on_road, dz * keep_road, dz)
+        return np.where(on_road, dz * keep_road + dz_rr * (1.0 - keep_road), dz)
 
     # mesh name prefix per source level (not always the level name)
     mprefix = [_mesh_prefix(meshes, lvl)] + [
