@@ -21,6 +21,10 @@ from .model import Pacenote
 SCALE = [(15, "hairpin"), (25, "1"), (40, "2"), (60, "3"), (90, "4"), (140, "5"), (250, "6")]
 CORNER_K = 1 / 250  # anything tighter than R250 is a corner
 CUE_LEAD = 40.0  # trigger the call this far before the corner starts
+# a crest: the grade dropping faster than this per metre (1/vertical radius;
+# 0.0018 calls about as many as the game's own notes on Hafren South, North,
+# Elatia and Bollene: 46 of 58; 0.0025 called 19)
+CREST_VC = 0.0018
 # distance calls the co-driver has (tokens Dist40 ... Dist350 in the game's tables)
 DISTS = (40, 50, 60, 70, 80, 90, 100, 130, 150, 170, 200, 250, 300, 350)
 
@@ -90,7 +94,7 @@ def generate(points: np.ndarray, step: float | None = None, section=None, half=N
     # crests (grade dropping fast) and dips (rising fast): vertical curvature
     g = smooth(grade(points, station, 9), 9)
     vc = np.gradient(g, station) if len(g) > 1 else np.zeros_like(g)
-    crests = [(float(station[i]), float(station[j])) for i, j in runs(vc < -0.0025)]
+    crests = [(float(station[i]), float(station[j])) for i, j in runs(vc < -CREST_VC)]
     dips = [(float(station[i]), float(station[j])) for i, j in runs(vc > 0.004)]
 
     def hits(spans, a, b):
