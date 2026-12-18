@@ -238,8 +238,12 @@ the sky were the service park's terrain over the stage (stages now go
 east of it); the dark netted ground and near-black grass came from the
 backdrop tiles under the stretch (hidden there) and the bent terrain's
 materials (only the bent road shows now). Open:
-- respawn planes (RespawnPlanes spline meshes) still follow the host's
-  road, not the generated one: respawning on the stretch likely wrong
+- respawn walls: the RespawnPlanes actor (one per direction, ~860
+  spline meshes of SM_RespawnWallCube along both edges of the host's
+  road) are invisible out-of-bounds walls, not respawn spots. They stay
+  at the host's place (1.5 km+ away), harmless; remixed and generated
+  stages simply have none. Later: move each piece's stretch of them with
+  the piece (and bend them onto a generated stretch).
 - the game crashed once ("Unknown preshader opcode", Preshader.cpp) with
   the grass build; its material edits were the clean float copies only,
   so the cause is open. Looking into it found a real bug (fixed in
