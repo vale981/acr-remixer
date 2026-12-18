@@ -129,8 +129,8 @@ def _own_name(a) -> str:
     short = m.group(1) if m and m.group(1) else re.sub(r"\d", "", a.level)
     if getattr(a, "pacenotes", ""):  # a road written as pacenotes: by the notes
         return f"SGN{_fnv_tag(' '.join(a.pacenotes.lower().split()))}{short}"
-    if getattr(a, "synthetic_middle", 0):  # generated road: by seed and its length
-        return f"SGG{a.seed}L{int(a.synthetic_middle)}{short}"
+    if getattr(a, "synthetic_middle", 0):  # generated road: by seed, its length and character
+        return f"SGG{a.seed}L{int(a.synthetic_middle)}{_char_tag(a)}{short}"
     if getattr(a, "code", None):
         return f"SGC{_code_tag(a)}{short}"
     if getattr(a, "sequence", None):
@@ -163,6 +163,17 @@ def _fnv_tag(text: str) -> str:
     return f"{h:08X}"
 
 
+def _char_tag(a) -> str:
+    """A generated road's character (--straights, --alternate, --hills) in
+    its name when not the default: "X" + the FNV tag of 'MIN-MAX|ALT|HILLS'
+    (e.g. '25-160|0.70|1.00'; the GUI computes the same), else ""."""
+    from .build.synth import Character
+
+    ch = Character.parse(getattr(a, "straights", "") or "", getattr(a, "alternate", None), getattr(a, "hills", None))
+    text = f"{ch.straight_min:.0f}-{ch.straight_max:.0f}|{ch.alternate:.2f}|{ch.hills:.2f}"
+    return "" if text == "25-160|0.70|1.00" else "X" + _fnv_tag(text)
+
+
 def _seq_tag(a) -> str:
     """Short stable tag of a piece sequence (for names and folders)."""
     return _fnv_tag(" ".join(a.sequence.replace(",", " ").split()))
@@ -181,7 +192,7 @@ def _out_dir(a) -> str:
     if getattr(a, "pacenotes", ""):
         return os.path.join(a.out, f"{a.level}_notes{_fnv_tag(' '.join(a.pacenotes.lower().split()))}")
     if getattr(a, "synthetic_middle", 0):  # a generated road (the GUI's build_dir does the same)
-        return os.path.join(a.out, f"{a.level}_gen{a.seed}L{int(a.synthetic_middle)}")
+        return os.path.join(a.out, f"{a.level}_gen{a.seed}L{int(a.synthetic_middle)}{_char_tag(a)}")
     # mixed stages: every level in the name (the GUI's build_dir does the same)
     lv = "+".join([a.level, *(getattr(a, "mix", None) or [])])
     if getattr(a, "concat", False):
@@ -204,7 +215,7 @@ def _synthetic_middle(a, best):
     join shears per state: none, the joins are exact)."""
     import numpy as np
 
-    from .build.synth import corner_mix, generate_middle, road_widths
+    from .build.synth import Character, corner_mix, generate_middle, road_stats, road_widths, stats_line
     from .geometry import arclength
     from .layout import Layout
     from .model import Pacenote, Piece
@@ -234,7 +245,11 @@ def _synthetic_middle(a, best):
         avoid=A,
         end_grade=g1,
         notes=getattr(a, "pacenotes", "") or None,
+        character=Character.parse(
+            getattr(a, "straights", "") or "", getattr(a, "alternate", None), getattr(a, "hills", None)
+        ),
     )
+    print("generated road: " + stats_line(road_stats(mid)), flush=True)
     he, _ = dir_at(mid, True)
     dyaw = he - h1
     c, s = np.cos(dyaw), np.sin(dyaw)
@@ -906,6 +921,26 @@ def main(argv=None):
         default="",
         metavar="MIX",
         help="generated road: share of corners, e.g. slow:20,medium:50,fast:30 (slow 1-2, medium 3-4, fast 5-6)",
+    )
+    b.add_argument(
+        "--straights",
+        default="",
+        metavar="MIN-MAX",
+        help="generated road: straights between corners in metres, e.g. 25-160 (the default); 10-60 for a twisty road",
+    )
+    b.add_argument(
+        "--alternate",
+        type=float,
+        default=None,
+        metavar="SHARE",
+        help="generated road: share of corners turning the other way than the one before (0-1, default 0.7)",
+    )
+    b.add_argument(
+        "--hills",
+        type=float,
+        default=None,
+        metavar="SCALE",
+        help="generated road: how hilly (0 flat, 1 the default, 2 twice as steep; grades stay within 12 %%)",
     )
     b.add_argument(
         "--code",

@@ -109,6 +109,12 @@ struct Prefs {
     gen_width_var: f32,
     /// generated road written as pacenotes (`--pacenotes`; empty: from the corner mix)
     gen_notes: String,
+    /// generated road's character: straights between corners (m), share of
+    /// corners turning the other way, hilliness (`--straights`, `--alternate`, `--hills`)
+    gen_straight_min: f32,
+    gen_straight_max: f32,
+    gen_alternate: f32,
+    gen_hills: f32,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -164,6 +170,10 @@ impl Default for Prefs {
             gen_width: 0.0,
             gen_width_var: 0.15,
             gen_notes: String::new(),
+            gen_straight_min: 25.0,
+            gen_straight_max: 160.0,
+            gen_alternate: 0.7,
+            gen_hills: 1.0,
             forest: true,
             grass: true,
             foliage: true,
@@ -286,6 +296,25 @@ fn fnv_tag(text: &str) -> String {
     format!("{h:08X}")
 }
 
+/// The text of a generated road's character, as the backend's _char_tag
+/// writes it ("25-160|0.70|1.00").
+fn char_text(p: &Prefs) -> String {
+    format!(
+        "{:.0}-{:.0}|{:.2}|{:.2}",
+        p.gen_straight_min, p.gen_straight_max, p.gen_alternate, p.gen_hills
+    )
+}
+
+/// = backend _char_tag: "X" + its FNV tag when not the default, else "".
+fn char_tag(p: &Prefs) -> String {
+    let t = char_text(p);
+    if t == "25-160|0.70|1.00" {
+        String::new()
+    } else {
+        format!("X{}", fnv_tag(&t))
+    }
+}
+
 fn seq_tag(s: &str) -> String {
     fnv_tag(&norm_sequence(s))
 }
@@ -335,8 +364,14 @@ fn build_dir(p: &Prefs, seed: u32) -> PathBuf {
         ));
     }
     if p.generated {
-        // = backend _out_dir for --synthetic-middle
-        return base.join(format!("{}_gen{}L{:.0}", p.stage, seed, p.length_m));
+        // = backend _out_dir for --synthetic-middle (with _char_tag)
+        return base.join(format!(
+            "{}_gen{}L{:.0}{}",
+            p.stage,
+            seed,
+            p.length_m,
+            char_tag(p)
+        ));
     }
     // = backend _out_dir: mixed stages carry every level in the name
     let lv = std::iter::once(p.stage.as_str())
@@ -1395,6 +1430,15 @@ impl App {
             if !p.gen_notes.trim().is_empty() {
                 args.push("--pacenotes".into());
                 args.push(norm_notes(&p.gen_notes));
+            } else if !char_tag(p).is_empty() {
+                args.extend([
+                    "--straights".to_string(),
+                    format!("{:.0}-{:.0}", p.gen_straight_min, p.gen_straight_max),
+                    "--alternate".into(),
+                    format!("{:.2}", p.gen_alternate),
+                    "--hills".into(),
+                    format!("{:.2}", p.gen_hills),
+                ]);
             }
         } else {
             for m in &p.mix {
@@ -2026,6 +2070,37 @@ impl eframe::App for App {
                             ui.add(egui::Slider::new(&mut p.gen_slow, 0.0..=100.0).text("slow corners (1-2)"));
                             ui.add(egui::Slider::new(&mut p.gen_medium, 0.0..=100.0).text("medium corners (3-4)"));
                             ui.add(egui::Slider::new(&mut p.gen_fast, 0.0..=100.0).text("fast corners (5-6)"));
+                            ui.horizontal(|ui| {
+                                ui.label("Straights");
+                                ui.add(
+                                    egui::DragValue::new(&mut p.gen_straight_min)
+                                        .range(0.0..=1000.0)
+                                        .speed(5.0)
+                                        .suffix(" m"),
+                                );
+                                ui.label("to");
+                                ui.add(
+                                    egui::DragValue::new(&mut p.gen_straight_max)
+                                        .range(0.0..=1000.0)
+                                        .speed(5.0)
+                                        .suffix(" m"),
+                                );
+                            })
+                            .response
+                            .on_hover_text("Between corners; short straights make a twisty road (default 25 to 160 m)");
+                            p.gen_straight_max = p.gen_straight_max.max(p.gen_straight_min);
+                            ui.add(
+                                egui::Slider::new(&mut p.gen_alternate, 0.0..=1.0)
+                                    .text("corners change direction")
+                                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                            )
+                            .on_hover_text("How often a corner turns the other way than the one before (default 70 %)");
+                            ui.add(
+                                egui::Slider::new(&mut p.gen_hills, 0.0..=2.5)
+                                    .text("hills")
+                                    .custom_formatter(|v, _| format!("{v:.1}x")),
+                            )
+                            .on_hover_text("0: flat, 1: the default climbs, crests and dips, 2: twice as steep (grades stay within 12 %)");
                         });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
@@ -2624,6 +2699,24 @@ mod tests {
         assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_seed1_4500m_p100"));
         p.max_uses = 2;
         assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_seed1_4500m_x2_p100"));
+    }
+
+    #[test]
+    fn generated_road_character_folder_matches_the_backend() {
+        // the backend (_out_dir with _char_tag) tags only a non-default character;
+        // X2D6D0618 = FNV of "10-60|0.80|1.00" (tests/test_synth.py checks the same)
+        let mut p = Prefs {
+            stage: "WalesS4HafrenSouth".into(),
+            out_dir: "out".into(),
+            length_m: 3000.0,
+            generated: true,
+            ..Default::default()
+        };
+        assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_gen1L3000"));
+        p.gen_straight_min = 10.0;
+        p.gen_straight_max = 60.0;
+        p.gen_alternate = 0.8;
+        assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_gen1L3000X2D6D0618"));
     }
 
     fn lines(input: &[u8]) -> Vec<String> {

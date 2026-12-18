@@ -161,6 +161,11 @@ ruts, edges and kerbs), bent onto them.
 - **Corners:** three sliders set the share of slow (1–2), medium (3–4) and
   fast (5–6) corners; *Length* is the length of the generated road, *Seed*
   draws another road with the same settings.
+- **Character:** *Straights* (the length of the straights between corners;
+  short ones make a twisty road), how often corners *change direction*, and
+  *hills* (0 flat, 1 the default, 2 twice as steep). The build log shows
+  what came out: corners per km and by severity, hairpins, straights,
+  crests, climb and descent, the steepest grade.
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a
@@ -176,8 +181,8 @@ ruts, edges and kerbs), bent onto them.
   beside it moving out).
 
 From the command line: `--synthetic-middle 3000 --corners
-slow:20,medium:50,fast:30 --road-width 6.5`, or `--pacenotes "L4 long into
-R2"`. Generated stages have no share code yet (rebuild them with the same
+slow:20,medium:50,fast:30 --road-width 6.5 --straights 10-60 --alternate 0.8
+--hills 1.5`, or `--pacenotes "L4 long into R2"`. Generated stages have no share code yet (rebuild them with the same
 settings). Known: a pattern of triangles in the snow beside the road at one
 spot on Vargåsen.
 

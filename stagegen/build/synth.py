@@ -216,21 +216,56 @@ def _note_words(tok: str) -> list[str]:
     raise ValueError(f"pacenote {tok!r} not understood (e.g. L4 long into R2 tightens 100 crest R5)")
 
 
-def _curvature_plan(length: float, rng, mix: dict, ds: float):
+@dataclass
+class Character:
+    """How a generated road is laid out, beyond its corner mix: straights
+    between corners (m, drawn evenly from min to max), the share of corners
+    turning the other way than the one before, and how hilly it is (1: the
+    default climbs, crests and dips; 0: flat, 2: twice as steep, within
+    MAX_GRADE)."""
+
+    straight_min: float = 25.0
+    straight_max: float = 160.0
+    alternate: float = 0.7
+    hills: float = 1.0
+
+    @classmethod
+    def parse(cls, straights: str = "", alternate: float | None = None, hills: float | None = None) -> Character:
+        """straights '25-160' (m); the others as given (None: the default)."""
+        ch = cls()
+        if straights.strip():
+            lo, _, hi = straights.replace(" ", "").partition("-")
+            ch.straight_min, ch.straight_max = float(lo), float(hi or lo)
+            if not 0 <= ch.straight_min <= ch.straight_max:
+                raise ValueError(f"straights: {straights!r} (use MIN-MAX in metres, e.g. 25-160)")
+        if alternate is not None:
+            if not 0 <= alternate <= 1:
+                raise ValueError("alternate: a share from 0 to 1")
+            ch.alternate = float(alternate)
+        if hills is not None:
+            if hills < 0:
+                raise ValueError("hills: 0 (flat) or more")
+            ch.hills = float(hills)
+        return ch
+
+
+def _curvature_plan(length: float, rng, mix: dict, ds: float, ch: Character | None = None):
     """Curvature along the road (1/m, + = left) every ds m: straights and
     corners in turn, each corner with linear entry and exit ramps (clothoids)
-    and a constant middle; the severity from `mix` sets its radius."""
+    and a constant middle; the severity from `mix` sets its radius, `ch` the
+    straights and how often corners alternate."""
+    ch = ch or Character()
     sev = np.array(sorted(mix))
     p = np.array([mix[k] for k in sev], float)
     p /= p.sum()
     k_out = []
     last_dir = 1
     while len(k_out) * ds < length:
-        k_out += [0.0] * int(rng.uniform(25.0, 160.0) / ds)  # straight
+        k_out += [0.0] * int(rng.uniform(ch.straight_min, ch.straight_max) / ds)  # straight
         s_ = int(rng.choice(sev, p=p))
         r = rng.uniform(*SEVERITY_RADIUS[s_])
         ang = np.radians(rng.uniform(25.0, 100.0) if s_ > 2 else rng.uniform(60.0, 170.0))
-        d = -last_dir if rng.random() < 0.7 else last_dir  # mostly alternating
+        d = -last_dir if rng.random() < ch.alternate else last_dir  # mostly alternating
         last_dir = d
         arc = r * ang
         ramp = min(max(0.25 * arc, 10.0), 60.0)
@@ -251,6 +286,7 @@ def generate_middle(
     clearance: float = 70.0,
     tries: int = 200,
     notes: str | None = None,
+    character: Character | None = None,
 ) -> np.ndarray:
     """A generated road from p0 (3,) heading heading0 (rad, x axis = 0) and
     grade grade0: about `length` m of straights and corners (see
@@ -262,10 +298,11 @@ def generate_middle(
 
     ds = 2.0
     mix = mix or DEFAULT_MIX
+    ch = character or Character()
     planned = pacenote_plan(notes, ds) if notes else None  # a road written as pacenotes
     for k in range(1 if planned is not None else tries):
         rng = np.random.default_rng(seed * 1000 + k)
-        kap = planned[0] if planned is not None else _curvature_plan(length, rng, mix, ds)
+        kap = planned[0] if planned is not None else _curvature_plan(length, rng, mix, ds, ch)
         h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]
         xy = p0[:2] + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
         # long climbs and descents (~120 m smoothing) with crests and dips on
@@ -274,7 +311,7 @@ def generate_middle(
         g_long = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
         g_short = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 20.0)
         g = g_long / max(float(g_long.std()), 1e-9) * 0.055 + g_short / max(float(g_short.std()), 1e-9) * 0.025
-        g = np.clip(g, -MAX_GRADE, MAX_GRADE)
+        g = np.clip(g * ch.hills, -MAX_GRADE, MAX_GRADE)
         n = len(g)
         w0 = np.clip(1.0 - np.arange(n) * ds / 80.0, 0.0, 1.0)  # starts with the incoming grade
         w1 = np.clip(1.0 - (n - 1 - np.arange(n)) * ds / 80.0, 0.0, 1.0)  # ends with the outgoing one
@@ -302,6 +339,66 @@ def generate_middle(
             f"{clearance:.0f} m): add straights (numbers) or turn the other way somewhere"
         )
     raise ValueError(f"no generated road of {length:.0f} m kept clear of itself in {tries} tries")
+
+
+def road_stats(P: np.ndarray) -> dict:
+    """What a road is like, read from its own pacenotes (as the co-driver
+    calls it) and its heights: length, corners per km and by severity,
+    hairpins, straights (the distance calls), crests and dips, climb and
+    descent, steepest grade, height range."""
+    from ..geometry import arclength
+    from ..pacenotes import generate
+
+    P = np.asarray(P, np.float64)
+    s = arclength(P)
+    notes = [n.text.split() for n in generate(P, 2.0)]
+    sev = {k: 0 for k in ("HP", "1", "2", "3", "4", "5", "6")}
+    dists, crests, dips = [], 0, 0
+    for toks in notes:
+        for t in toks:
+            m = re.fullmatch(r"(?:Left|Right)(HP|[1-6])", t)
+            if m:
+                sev[m.group(1)] += 1
+            elif t.startswith("Dist") and t[4:].isdigit():
+                dists.append(int(t[4:]))
+            elif t == "OverCrest":
+                crests += 1
+            elif t == "Dip":
+                dips += 1
+    dz = np.diff(P[:, 2])
+    ds = np.maximum(np.diff(s), 1e-9)
+    km = max(float(s[-1]) / 1000.0, 1e-9)
+    n_c = sum(sev.values())
+    return {
+        "length_km": round(km, 2),
+        "corners": n_c,
+        "corners_per_km": round(n_c / km, 1),
+        "by_severity": sev,
+        "slow_medium_fast": (sev["HP"] + sev["1"] + sev["2"], sev["3"] + sev["4"], sev["5"] + sev["6"]),
+        "straights_called": len(dists),
+        "straight_mean_m": round(float(np.mean(dists)), 0) if dists else 0,
+        "straight_longest_m": max(dists) if dists else 0,
+        "crests": crests,
+        "dips": dips,
+        "climb_m": round(float(dz[dz > 0].sum()), 0),
+        "descent_m": round(float(-dz[dz < 0].sum()), 0),
+        "max_grade_pct": round(float(np.abs(dz / ds).max()) * 100, 1) if len(dz) else 0.0,
+        "height_range_m": round(float(P[:, 2].max() - P[:, 2].min()), 0),
+    }
+
+
+def stats_line(st: dict) -> str:
+    """road_stats as one line for reports."""
+    sv = st["by_severity"]
+    smf = st["slow_medium_fast"]
+    return (
+        f"{st['length_km']} km, {st['corners']} corners ({st['corners_per_km']}/km; slow/medium/fast "
+        f"{smf[0]}/{smf[1]}/{smf[2]}; hairpins {sv['HP']}, "
+        + " ".join(f"{k}:{sv[k]}" for k in ("1", "2", "3", "4", "5", "6"))
+        + f"), straights {st['straight_mean_m']:.0f} m on average (longest {st['straight_longest_m']} m), "
+        f"{st['crests']} crests, {st['dips']} dips, climb {st['climb_m']:.0f} m / descent "
+        f"{st['descent_m']:.0f} m, max grade {st['max_grade_pct']} %, heights within {st['height_range_m']:.0f} m"
+    )
 
 
 def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp: float = 15.0):
