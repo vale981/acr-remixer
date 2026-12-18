@@ -69,6 +69,38 @@ def focus():
         user32.SetForegroundWindow(hwnd)
 
 
+def tap(pad, button, hold: float = 0.25):
+    """Press and release a vgamepad button (XUSB_BUTTON value)."""
+    pad.press_button(button=button)
+    pad.update()
+    time.sleep(hold)
+    pad.release_button(button=button)
+    pad.update()
+
+
+def drive_off(pad):
+    """From the driver's seat on the start line: into 1st (manual gearbox:
+    A), a short burst of throttle, then the brake. The start sequence holds
+    the camera until the car has moved; a short fixed burst because the
+    shared-memory telemetry is sometimes stale (speed stays 0), and
+    "throttle until moving" drove the car into the trees."""
+    import vgamepad as vg
+
+    time.sleep(6)
+    focus()
+    tap(pad, vg.XUSB_BUTTON.XUSB_GAMEPAD_A)
+    focus()
+    pad.right_trigger_float(value_float=0.5)
+    pad.update()
+    time.sleep(2.0)
+    pad.right_trigger_float(value_float=0.0)
+    pad.left_trigger_float(value_float=1.0)
+    pad.update()
+    time.sleep(3)
+    pad.left_trigger_float(value_float=0.0)
+    pad.update()
+
+
 def shot(path: str, w: int = 640):
     from PIL import ImageGrab
 

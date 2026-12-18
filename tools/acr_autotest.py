@@ -206,8 +206,6 @@ def select_stage(spec: str, press):
 def after_fp(a, py, press, pad, fp):
     """From the Free Practice screen (cursor on Change Rally Stage): start the
     session, get into the car, drive off the line, run the tour."""
-    from acr_harness import focus
-
     if not getattr(a, "in_car", False):
         time.sleep(2)
         press("DOWN", 2)
@@ -227,20 +225,9 @@ def after_fp(a, py, press, pad, fp):
     phys = mmap.mmap(-1, 1024, "Local\\acpmf_physics", access=mmap.ACCESS_READ)
     speed = lambda: struct.unpack_from("<f", phys, 28)[0]  # km/h
     gear = lambda: struct.unpack_from("<i", phys, 16)[0]  # 0 R, 1 N, 2 1st
-    # a short fixed burst: the shared-memory telemetry is sometimes stale (speed
-    # stays 0), and "throttle until moving" then drove the car into the trees
-    time.sleep(6)
-    press("A")  # manual gearbox: up into 1st
-    focus()
-    pad.right_trigger_float(value_float=0.5)
-    pad.update()
-    time.sleep(2.0)
-    pad.right_trigger_float(value_float=0.0)
-    pad.left_trigger_float(value_float=1.0)
-    pad.update()
-    time.sleep(3)
-    pad.left_trigger_float(value_float=0.0)
-    pad.update()
+    from acr_harness import drive_off
+
+    drive_off(pad)
     print(f"drove off (telemetry: {speed():.0f} km/h, gear {gear()})", flush=True)
     del pad
     if a.drive:  # autopilot drive-through instead of the camera tour

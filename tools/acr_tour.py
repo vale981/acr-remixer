@@ -39,6 +39,12 @@ def main():
     ap.add_argument("--timeout", type=float, default=300, help="seconds for the level to load")
     ap.add_argument("--settle", type=float, default=10, help="seconds after loading before the tour starts")
     ap.add_argument("--width", type=int, default=480, help="width of each saved shot (px)")
+    ap.add_argument(
+        "--quick",
+        action="store_true",
+        help="start a real stage session (the game's quick start, see acr_launch.py) instead of "
+        "opening the level: the car, the stage's own setup, the start sequence",
+    )
     a = ap.parse_args()
     py = sys.executable
     level = json.load(open(glob.glob(os.path.join(a.build, "*.stagegen.json"))[0], encoding="utf-8"))["name"]
@@ -54,6 +60,33 @@ def main():
         [py, os.path.join(HERE, "acr_shots.py"), "--build", a.build, "--every", str(a.every), "--prepare"] + extra,
         check=True,
     )
+    if a.quick:  # into the driver's seat through the game's own quick start
+        from acr_harness import drive_off
+        from acr_launch import launch, variant_of
+
+        LT.enable_mod(False)  # (it would open the level by itself)
+        try:
+            pad = launch(variant_of(a.build))
+            if pad is None:
+                return 1
+            drive_off(pad)
+            r = subprocess.run(
+                [
+                    py,
+                    os.path.join(HERE, "acr_shots.py"),
+                    "--build",
+                    a.build,
+                    "--every",
+                    str(a.every),
+                    "--timeout",
+                    "600",
+                ]
+                + extra
+                + shots_extra
+            )
+            return r.returncode
+        finally:
+            kill()
     LT.enable_mod(True)
     try:
         if os.path.exists(LT.TRACE):

@@ -27,27 +27,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 
-def main() -> int:
+def variant_of(build: str, reverse: bool = False) -> str:
+    """The track variant row of a built stage (its forward or reverse)."""
+    meta = json.load(open(glob.glob(os.path.join(build, "*.stagegen.json"))[0], encoding="utf-8"))
+    return meta["name"] + ("FullReverse" if reverse else "FullForward")
+
+
+def launch(variant: str, build: str | None = None, timeout: float = 300):
+    """Install `build` (if given), start the game onto `variant` and wait for
+    the driver's seat. Returns the virtual pad (for driving off), or None if
+    the car was never reached."""
+    import vgamepad as vg
+
     import acr_shots as S
-    from acr_harness import acr_running, kill
+    from acr_harness import acr_running, focus, kill, tap
 
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("build", nargs="?", help="a built stage folder (installed first)")
-    ap.add_argument("--variant", help="a track variant row instead (e.g. WalesS4HafrenSouthFullForward)")
-    ap.add_argument("--reverse", action="store_true", help="the build's reverse variant")
-    ap.add_argument("--timeout", type=float, default=300, help="seconds to reach the car")
-    a = ap.parse_args()
-    if not (a.build or a.variant):
-        ap.error("a build or --variant")
-
-    variant = a.variant
-    if a.build:
-        meta = json.load(open(glob.glob(os.path.join(a.build, "*.stagegen.json"))[0], encoding="utf-8"))
-        variant = variant or meta["name"] + ("FullReverse" if a.reverse else "FullForward")
     kill()
-    if a.build:
+    if build:
         subprocess.run(
-            [sys.executable, "-m", "stagegen.cli", "install", a.build],
+            [sys.executable, "-m", "stagegen.cli", "install", build],
             cwd=os.path.join(HERE, ".."),
             check=True,
             capture_output=True,
@@ -59,10 +57,11 @@ def main() -> int:
     with open(os.path.join(mod, "launch.txt"), "w") as f:
         f.write(f"stage={variant}\n")
     os.startfile("steam://rungameid/3917090")
+    pad = vg.VX360Gamepad()  # connected early: a fresh pad is ignored for a moment
     t0 = time.time()
     print(f"launching {variant} ...", flush=True)
-    pad, last_a = None, 0.0
-    while time.time() - t0 < a.timeout:
+    last_a, state = 0.0, ""
+    while time.time() - t0 < timeout:
         time.sleep(1)
         try:
             state = open(ui).read()
@@ -70,30 +69,32 @@ def main() -> int:
             state = ""
         if "IN_CAR" in state:
             print(f"in the car after {time.time() - t0:.0f} s", flush=True)
-            return 0
+            return pad
         # the quick start ends in the service park: its page waits for "start
         # stage" (A), as after the menus
         if "ServiceParkPage" in state and time.time() - last_a > 8:
-            if pad is None:
-                import vgamepad as vg
-
-                from acr_harness import focus
-
-                pad = vg.VX360Gamepad()
-                time.sleep(3)  # a freshly connected pad is ignored briefly
             focus()
-            pad.press_button(button=vg.XUSB_BUTTON.XUSB_GAMEPAD_A)
-            pad.update()
-            time.sleep(0.25)
-            pad.release_button(button=vg.XUSB_BUTTON.XUSB_GAMEPAD_A)
-            pad.update()
+            tap(pad, vg.XUSB_BUTTON.XUSB_GAMEPAD_A)
             last_a = time.time()
             print("service park: start stage (A)", flush=True)
         if time.time() - t0 > 60 and not acr_running():
             print("the game is not running (crashed?)")
-            return 1
+            return None
     print("timed out; screens: " + state)
-    return 1
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("build", nargs="?", help="a built stage folder (installed first)")
+    ap.add_argument("--variant", help="a track variant row instead (e.g. WalesS4HafrenSouthFullForward)")
+    ap.add_argument("--reverse", action="store_true", help="the build's reverse variant")
+    ap.add_argument("--timeout", type=float, default=300, help="seconds to reach the car")
+    a = ap.parse_args()
+    if not (a.build or a.variant):
+        ap.error("a build or --variant")
+    variant = a.variant or variant_of(a.build, a.reverse)
+    return 0 if launch(variant, a.build, a.timeout) is not None else 1
 
 
 if __name__ == "__main__":
