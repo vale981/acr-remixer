@@ -113,8 +113,3 @@ def read_baked(pk: Package) -> list[BakedMesh]:
                 raise ValueError(f"unexpected FBakedMesh field {i} at {r.p}")
         meshes.append(BakedMesh(rot, tr, sc, verts, extra, idx, mat, actor))
     return meshes
-
-
-def material_table(pk: Package) -> list[str]:
-    """Physical material short names in import order (best effort)."""
-    return [n for n in pk.names if n.startswith("PM_")]

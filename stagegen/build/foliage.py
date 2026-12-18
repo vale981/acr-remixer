@@ -33,14 +33,6 @@ def find_instances(b: bytes):
         k += 1
 
 
-def instance_positions(b: bytes):
-    hit = find_instances(b)
-    if hit is None:
-        return None
-    off, n = hit
-    return np.frombuffer(b, "<f8", 16 * n, off).reshape(n, 4, 4)[:, 3, :3].copy()
-
-
 def _cluster_tree(b: bytes, inst_end: int, n: int):
     """(offset of the first node, count) of the HISM cluster tree after the
     instances: bulk `u32 64, i32 count`, nodes of 64 bytes (BoundMin f3,

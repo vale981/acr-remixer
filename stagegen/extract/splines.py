@@ -299,18 +299,6 @@ def sample_spline(
     return result
 
 
-def sample_hermite(P, A, L, step_cm: float = 50.0) -> np.ndarray:
-    """Compatibility helper for uniform-key cubic curves."""
-    P = np.asarray(P, np.float64)
-    A = np.asarray(A, np.float64)
-    L = np.asarray(L, np.float64)
-    if P.ndim != 2 or P.shape[1:] != (3,) or A.shape != P.shape or L.shape != P.shape:
-        raise ValueError("P, A and L must be arrays of shape (N, 3)")
-    n = len(P)
-    curve = SplineCurve(np.arange(n, dtype=np.float64), P, A, L, np.full(n, CIM_CURVE_USER, dtype=np.uint8))
-    return sample_spline(curve, step_cm=step_cm)
-
-
 def level_splines(pk: Package) -> dict[str, np.ndarray]:
     """All non-empty route/border splines, sampled in metres (UE axes kept)."""
     res = {}
