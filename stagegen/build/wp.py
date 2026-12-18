@@ -134,6 +134,7 @@ class WPConfig:
     # hills float above or sink into the new ground (a plain horizon looks better)
     bg_clear: float = float("inf")
     service_park_radius: float = 150.0  # m around ServiceParkTargetPoint: collision kept unchanged
+    service_park_keep_m: float = 300.0  # m: the service park's terrain shown this far around the park (0: all)
     # foliage, each "move" (follows the piece owning its spot) or "hide" (left out, faster)
     forest: str = "move"  # PCG forest trees (PCGPartitionActor HISMs)
     grass: str = "move"  # PCG grass, branches, rocks (PCGGrassContainer)
@@ -368,12 +369,9 @@ def _workers(n: int) -> int:
     return -1 if n >= 20000 else 1
 
 
-def _service_park_boxes(fs, pk_paths) -> list:
-    """World footprints (lo (2,), hi (2,) in m) of the service park's terrain
-    meshes placed in the given level packages. The service park is its own
-    scene, left where it is; a new stage placed under it (Hafren South: a
-    3.3 km terrain 30-370 m above a generated stage) saw its edges as sheets
-    in the sky."""
+def _service_park_meshes(fs, pk_paths) -> list:
+    """The service park's terrain meshes placed in the given level packages:
+    [(mesh package path, location cm (3,), yaw deg, scale (3,))]."""
     out = []
     for p in pk_paths:
         pk = Package(fs.read(p))
@@ -386,19 +384,33 @@ def _service_park_boxes(fs, pk_paths) -> list:
             mp = "acr/Content/" + m[len("/Game/") :] + ".uasset"
             if c is None or c.loc is None or mp not in fs.index:
                 continue
-            mpk = Package(fs.read(mp))
-            wb = mesh_world_bounds(mpk.export_bytes(mpk.exports[mesh_export_index(mpk)]))
-            if wb is None:
-                continue
             S = np.asarray(c.scale if c.scale is not None else np.ones(3), float)
-            yaw = float(c.rot[1]) if c.rot is not None else 0.0
-            cx = (
-                np.array([[wb[0][0], wb[0][1]], [wb[1][0], wb[0][1]], [wb[0][0], wb[1][1]], [wb[1][0], wb[1][1]]])
-                * S[:2]
-            )
-            co, si = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
-            W_ = (np.c_[co * cx[:, 0] - si * cx[:, 1], si * cx[:, 0] + co * cx[:, 1]] + c.loc[:2]) / 100
-            out.append((W_.min(0), W_.max(0)))
+            out.append((mp, np.asarray(c.loc, float), float(c.rot[1]) if c.rot is not None else 0.0, S))
+    return out
+
+
+def _to_world_xy(P_cm, loc_cm, yaw_deg, scale) -> np.ndarray:
+    """Mesh-local points (cm) of a component turned by yaw only -> world xy (m)."""
+    Q = np.asarray(P_cm, float)[:, :2] * np.asarray(scale, float)[:2]
+    co, si = np.cos(np.radians(yaw_deg)), np.sin(np.radians(yaw_deg))
+    return (np.c_[co * Q[:, 0] - si * Q[:, 1], si * Q[:, 0] + co * Q[:, 1]] + np.asarray(loc_cm, float)[:2]) / 100
+
+
+def _service_park_boxes(fs, pk_paths) -> list:
+    """World footprints (lo (2,), hi (2,) in m) of the service park's terrain
+    meshes placed in the given level packages. The service park is its own
+    scene, left where it is; a new stage placed under it (Hafren South: a
+    3.3 km terrain 30-370 m above a generated stage) saw its edges as sheets
+    in the sky."""
+    out = []
+    for mp, L, yaw, S in _service_park_meshes(fs, pk_paths):
+        mpk = Package(fs.read(mp))
+        wb = mesh_world_bounds(mpk.export_bytes(mpk.exports[mesh_export_index(mpk)]))
+        if wb is None:
+            continue
+        corners = np.array([[wb[0][0], wb[0][1]], [wb[1][0], wb[0][1]], [wb[0][0], wb[1][1]], [wb[1][0], wb[1][1]]])
+        W_ = _to_world_xy(corners, L, yaw, S)
+        out.append((W_.min(0), W_.max(0)))
     return out
 
 
@@ -2286,6 +2298,39 @@ def build_wp_stage(
             rep.checks.append("background: nothing near the new route")
         if bg_lowered:
             rep.checks.append(f"background terrain: {bg_lowered} corners lowered under the new road")
+
+    # ---- the service park's terrain: its own scene, left where it is, but a
+    # 3.3 km slab of hillside (Hafren South: up to 850 m) whose surroundings
+    # are gone in the new level: seen from the stage it floated over nothing
+    # (a mountain with sky under it). Only its ground near the park stays.
+    sp_loc = next(
+        (
+            c.loc[:2] / 100
+            for c in decode_components(pkgs[ws.main], rules)
+            if c.root and c.loc is not None and pkgs[ws.main].exports[c.owner].name.startswith("ServiceParkTargetPoint")
+        ),
+        None,
+    )
+    if sp_loc is not None and cfg.service_park_keep_m > 0:
+        for mp, L_sp, yaw_sp, S_sp in _service_park_meshes(fs, [ws.main] + ws.cells):
+            if mp in new_pkgs:
+                continue
+            mpk = Package(fs.read(mp))
+            mi = mesh_export_index(mpk)
+
+            def near_park(cen, L_sp=L_sp, yaw_sp=yaw_sp, S_sp=S_sp):
+                return np.linalg.norm(_to_world_xy(cen, L_sp, yaw_sp, S_sp) - sp_loc, axis=1) <= cfg.service_park_keep_m
+
+            try:
+                nb, st = clip_mesh_payload(mpk.export_bytes(mpk.exports[mi]), near_park)
+            except ValueError:
+                continue
+            if st["dropped"]:
+                new_pkgs[mp] = rewrite_package(mpk, {mi: nb})
+                rep.checks.append(
+                    f"service park terrain {mp.rsplit('/', 1)[-1][:-7]}: {st['dropped']}/{st['tris']} triangles "
+                    f"beyond {cfg.service_park_keep_m:.0f} m of the park hidden"
+                )
 
     if cfg.hide_unused_tiles and not cfg.debug_no_clip:
         n_un = 0
