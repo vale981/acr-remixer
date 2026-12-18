@@ -238,6 +238,13 @@ the sky were the service park's terrain over the stage (stages now go
 east of it); the dark netted ground and near-black grass came from the
 backdrop tiles under the stretch (hidden there) and the bent terrain's
 materials (only the bent road shows now). Open:
+- a dark flat band on the horizon early on the generated Hafren South
+  stage (300-400 m, quick tour 2026-12-18): probably the edge of the
+  generated surrounding ground (4 grid tiles of 2 km) seen against the
+  sky; check from above, then extend or fade it
+- the start of Hafren South (remixed or generated) is a bare field: the
+  host's own backdrop (its first 151 m have no track tiles in the original
+  either); only the edge where it meets the first tiles could be softened
 - respawn walls: the RespawnPlanes actor (one per direction, ~860
   spline meshes of SM_RespawnWallCube along both edges of the host's
   road) are invisible out-of-bounds walls, not respawn spots. They stay
