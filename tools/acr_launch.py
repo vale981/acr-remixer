@@ -33,10 +33,11 @@ def variant_of(build: str, reverse: bool = False) -> str:
     return meta["name"] + ("FullReverse" if reverse else "FullForward")
 
 
-def launch(variant: str, build: str | None = None, timeout: float = 300):
+def launch(variant: str, build: str | None = None, timeout: float = 300, weather=None, time_s=None):
     """Install `build` (if given), start the game onto `variant` and wait for
-    the driver's seat. Returns the virtual pad (for driving off), or None if
-    the car was never reached."""
+    the driver's seat. weather (EWeatherType number) and time_s (start time,
+    seconds after midnight) replace the last Single Stage's. Returns the
+    virtual pad (for driving off), or None if the car was never reached."""
     import vgamepad as vg
 
     import acr_shots as S
@@ -56,6 +57,10 @@ def launch(variant: str, build: str | None = None, timeout: float = 300):
         os.remove(ui)
     with open(os.path.join(mod, "launch.txt"), "w") as f:
         f.write(f"stage={variant}\n")
+        if weather is not None:
+            f.write(f"weather={int(weather)}\n")
+        if time_s is not None:
+            f.write(f"time={float(time_s):.0f}\n")
     os.startfile("steam://rungameid/3917090")
     pad = vg.VX360Gamepad()  # connected early: a fresh pad is ignored for a moment
     t0 = time.time()
@@ -90,11 +95,14 @@ def main() -> int:
     ap.add_argument("--variant", help="a track variant row instead (e.g. WalesS4HafrenSouthFullForward)")
     ap.add_argument("--reverse", action="store_true", help="the build's reverse variant")
     ap.add_argument("--timeout", type=float, default=300, help="seconds to reach the car")
+    ap.add_argument("--weather", type=int, help="weather type (EWeatherType number; 0: clear)")
+    ap.add_argument("--time", type=float, help="start time, hours (e.g. 12 for noon)")
     a = ap.parse_args()
     if not (a.build or a.variant):
         ap.error("a build or --variant")
     variant = a.variant or variant_of(a.build, a.reverse)
-    return 0 if launch(variant, a.build, a.timeout) is not None else 1
+    t_s = None if a.time is None else a.time * 3600
+    return 0 if launch(variant, a.build, a.timeout, a.weather, t_s) is not None else 1
 
 
 if __name__ == "__main__":

@@ -237,6 +237,7 @@ end)
 -- requested one. Car, weather and options: the last Single Stage's.
 local LAUNCH = here .. "../launch.txt"
 local launch_stage, launch_fired, launch_at = nil, false, 0
+local launch_weather, launch_time = nil, nil -- EWeatherType number, start time (s after midnight)
 do
     local f = io.open(LAUNCH, "r")
     if f then
@@ -244,7 +245,32 @@ do
         f:close()
         os.remove(LAUNCH)
         launch_stage = txt:match("stage=(%S+)")
-        print("[StageTest] launch request: " .. tostring(launch_stage) .. "\n")
+        launch_weather = tonumber(txt:match("weather=(%S+)") or "")
+        launch_time = tonumber(txt:match("time=(%S+)") or "")
+        print(string.format("[StageTest] launch request: %s weather %s time %s\n", tostring(launch_stage),
+            tostring(launch_weather), tostring(launch_time)))
+    end
+end
+
+-- the Single Stage's weather and start time (the quick start takes the last
+-- Single Stage's: a camera tour needs daylight and a clear view). On the
+-- Single Stage settings component, as the game's own weather page sets them.
+local function set_weather()
+    if launch_weather == nil and launch_time == nil then return end
+    for _, s in ipairs(insts("RaceEventRaceSettingsSingleEventComponent")) do
+        local ok, err = pcall(function()
+            local w = s.WeatherOptions
+            print(string.format("[StageTest] launch: weather was %s, start %s s\n",
+                tostring(w.Preset.WeatherType), tostring(w.StartingTime.TimeSeconds)))
+            if launch_weather ~= nil then
+                w.Preset.WeatherType = launch_weather
+                w.Preset.bRandom = false
+                w.TargetPreset.WeatherType = launch_weather
+                w.TargetPreset.bRandom = false
+            end
+            if launch_time ~= nil then w.StartingTime.TimeSeconds = launch_time end
+        end)
+        print("[StageTest] launch: weather " .. (ok and "set" or ("not set: " .. tostring(err))) .. "\n")
     end
 end
 
@@ -267,11 +293,27 @@ local function swap_track(where, param)
     print(string.format("[StageTest] launch: %s -> %s %s\n", where, launch_stage, ok and "" or tostring(err)))
 end
 
+-- the track picker's own call comes right after InitNewRaceEvent has loaded
+-- the last Single Stage's settings: only now do the stage (the race's own
+-- setting, not just the picker's) and the weather stick. Set at the quick
+-- start itself, the last Single Stage's stage was loaded anyway.
+local function after_event_init()
+    if not (launch_stage and launch_fired and os.time() - launch_at <= 90) then return end
+    local pc = controller()
+    local lib = StaticFindObject("/Script/acr.Default__AcrGameUtilsFunctionLibrary")
+    local ok, err = pcall(function() lib:GetPlayerRaceConfigurationComponent(pc):ServerSetTrack(FName(launch_stage)) end)
+    print("[StageTest] launch: race track set " .. (ok and "" or tostring(err)) .. "\n")
+    set_weather()
+end
+
 if launch_stage then
     for _, path in ipairs({ "/Script/acr.GarageComponent:SelectTrackVariant",
         "/Script/acr.PlayerRaceConfigurationComponent:ServerSetTrack" }) do
         local ok, err = pcall(function()
-            RegisterHook(path, function(_, track) swap_track(path:match(":(.*)"), track) end)
+            RegisterHook(path, function(_, track)
+                swap_track(path:match(":(.*)"), track)
+                if path:find("SelectTrackVariant") then after_event_init() end
+            end)
         end)
         print(string.format("[StageTest] launch: hook %s %s\n", path, ok and "set" or tostring(err)))
     end
@@ -284,9 +326,6 @@ if launch_stage then
             fsm_fire("FSM_UserSelection_C", "UserSelected")
             if fsm_fire("FSM_MainPCClient_C", "QuickGoToTrack") then
                 launch_fired, launch_at = true, os.time()
-                local pc = controller()
-                local lib = StaticFindObject("/Script/acr.Default__AcrGameUtilsFunctionLibrary")
-                pcall(function() lib:GetPlayerRaceConfigurationComponent(pc):ServerSetTrack(FName(launch_stage)) end)
             end
         end)
         return false
