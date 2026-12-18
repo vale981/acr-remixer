@@ -318,7 +318,9 @@ if launch_stage then
         print(string.format("[StageTest] launch: hook %s %s\n", path, ok and "set" or tostring(err)))
     end
     LoopAsync(500, function()
-        if not warm() then return false end
+        -- the logos are skipped from 8 s on (the 20 s wait of the rest kept
+        -- them on screen; nothing else touches the game that early)
+        if os.time() - T0 < 8 then return false end
         if launch_fired then return true end
         ExecuteInGameThread(function()
             if launch_fired then return end
