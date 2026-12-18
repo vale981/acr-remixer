@@ -371,6 +371,13 @@ def _ue_rot(rot_deg) -> np.ndarray:
     )
 
 
+def _workers(n: int) -> int:
+    """KD-tree query threads for n points: all cores only for big batches
+    (scipy starts a thread per core on every call; thousands of small
+    queries spent ~50 s of a 170 s build starting and joining threads)."""
+    return -1 if n >= 20000 else 1
+
+
 def _service_park_boxes(fs, pk_paths) -> list:
     """World footprints (lo (2,), hi (2,) in m) of the service park's terrain
     meshes placed in the given level packages. The service park is its own
@@ -886,7 +893,8 @@ def build_wp_stage(
     def group_dist(j, xy, bound=np.inf):
         """(distance to the nearest road of j's rigid group, that road's piece)."""
         t, own, _, _ = grp_road[id(grp[j])]
-        d, i = t.query(np.atleast_2d(xy)[:, :2], distance_upper_bound=bound, workers=-1)
+        q_ = np.atleast_2d(xy)[:, :2]
+        d, i = t.query(q_, distance_upper_bound=bound, workers=_workers(len(q_)))
         return d, own[np.minimum(i, len(own) - 1)]
 
     piece_of_all = np.repeat(np.arange(len(pieces)), [len(p) for p in piece_new])  # tree_new_all index -> piece
@@ -937,7 +945,7 @@ def build_wp_stage(
         q = np.atleast_2d(src_pts_m)
         q = to_new(j, q if q.shape[1] == 3 else np.c_[q[:, :2], np.zeros(len(q))])[:, :2]
         d_own, _ = group_dist(j, q)  # any road of j's rigid group
-        d_all, i_all = tree_new_all.query(q, workers=-1)
+        d_all, i_all = tree_new_all.query(q, workers=_workers(len(q)))
         ok = d_own <= d_all + margin
         if terrain and not ok.all():
             k_near = piece_of_all[i_all]
@@ -1238,7 +1246,7 @@ def build_wp_stage(
             t_g, _, lo_b, hi_b = grp_road[id(g)]
             if np.any(lo_b - reach > hi_p) or np.any(hi_b + reach < lo_p):
                 continue
-            d_b, _ = t_g.query(P[:, :2], distance_upper_bound=reach, workers=-1)
+            d_b, _ = t_g.query(P[:, :2], distance_upper_bound=reach, workers=_workers(len(P)))
             if not np.isfinite(d_b).any():
                 continue
             b = g[0]  # the group's terrain (shared sample)
@@ -2650,7 +2658,13 @@ def build_wp_stage(
         g_det, g_fil = Grid.empty(lo_c, hi_c), Grid.empty(lo_c, hi_c)
         g_det.add_tris(np.vstack(cov_detail))
         if filler_tris3:
-            g_fil.add_tris(np.vstack(filler_tris3))
+            # only what reaches near the road (the checks look within ~45 m;
+            # rasterising whole 2 km backdrop tiles took most of their time)
+            T_f = np.vstack(filler_tris3)
+            c_f = T_f.mean(1)
+            r_f = np.linalg.norm(T_f - c_f[:, None], axis=2).max(1)
+            d_f, _ = cov_tree.query(c_f[:, :2], workers=_workers(len(c_f)))
+            g_fil.add_tris(T_f[d_f - r_f < 50.0])
         route_c = resample(new_cl, 0.5)
         # start areas without track tiles: the backdrop is the ground there
         bd_route = []

@@ -41,7 +41,16 @@ class Grid:
         """Raise cells to the points' heights (P (N,3) world m)."""
         ij = np.floor((P[:, :2] - self.lo) / self.cell).astype(np.int64)
         ok = (ij[:, 0] >= 0) & (ij[:, 1] >= 0) & (ij[:, 0] < self.z.shape[0]) & (ij[:, 1] < self.z.shape[1])
-        np.maximum.at(self.z, (ij[ok, 0], ij[ok, 1]), P[ok, 2])
+        if not ok.any():
+            return
+        # the highest point per cell (sorted and reduced: np.maximum.at is slow)
+        lin = ij[ok, 0] * self.z.shape[1] + ij[ok, 1]
+        order = np.argsort(lin, kind="stable")
+        lin, z = lin[order], P[ok, 2][order]
+        starts = np.flatnonzero(np.r_[True, lin[1:] != lin[:-1]])
+        flat = self.z.reshape(-1)
+        cells = lin[starts]
+        flat[cells] = np.maximum(flat[cells], np.maximum.reduceat(z, starts))
 
     def add_tris(self, T: np.ndarray) -> None:
         """Rasterise triangles (T (N,3,3) world m) by sampling them densely
