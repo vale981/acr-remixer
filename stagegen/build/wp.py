@@ -56,6 +56,7 @@ from .mesh_clip import (
 )
 from ..progress import progress, span
 from .foliage import hide_instances, move_hism
+from .drivecheck import Collision, probe
 from .hlod import mesh_world_bounds, transform_mesh
 from .zen_write import rewrite_package
 from ..mix import TILE_SRC, tile_key
@@ -1222,7 +1223,7 @@ def build_wp_stage(
     _road_tris: dict = {}
 
     def road_tris(g):
-        """A rigid group's road collision triangles (T,3,3) in the new layout:
+        """A rigid group's road collision triangles in the new layout (a Collision):
         its track tiles' road surface (its stretch with slack, the road's width)."""
         if id(g) not in _road_tris:
             out_ = []
@@ -1240,7 +1241,8 @@ def build_wp_stage(
                     )
                     if sel.any():
                         out_.append(to_new(k, T_[sel].reshape(-1, 3)).reshape(-1, 3, 3))
-            _road_tris[id(g)] = np.vstack(out_) if out_ else np.zeros((0, 3, 3))
+            T_g = np.vstack(out_) if out_ else np.zeros((0, 3, 3))
+            _road_tris[id(g)] = Collision(T_g, np.zeros(len(T_g), int), np.ones(len(T_g)), [], [])
         return _road_tris[id(g)]
 
     def seam_dz(j, P_new_m):
@@ -1293,7 +1295,8 @@ def build_wp_stage(
             w_r = np.clip(1.0 - (d_b - d_j) / 30.0, 0.0, 1.0)
             rr = np.flatnonzero(on_road & (w_r > 0))
             if len(rr):
-                ov = surface_over(road_tris(g), P[rr])
+                # (the highest road surface at most 0.6 m above: the only one that can count)
+                ov = probe(road_tris(g), P[rr, :2], P[rr, 2], above=0.6)[0] - P[rr, 2]
                 c = np.where(np.isfinite(ov), np.clip((0.6 - np.abs(ov)) / 0.3, 0.0, 1.0), 0.0)
                 w_s = w_r[rr] * w_r[rr] * (3 - 2 * w_r[rr])
                 dz_rr[rr] += np.where(c > 0, w_s * c * ov / 2.0, 0.0)
