@@ -221,25 +221,33 @@ def surface_over(T: np.ndarray, pts: np.ndarray) -> np.ndarray:
     out = np.full(len(pts), -np.inf)
     if not len(T) or not len(pts):
         return out
+    T = np.asarray(T, np.float64)
+    pts = np.asarray(pts, np.float64)
     C = T[:, :, :2].mean(1)
     R = np.linalg.norm(T[:, :, :2] - C[:, None], axis=2).max(1)
     tree = cKDTree(pts[:, :2])
-    for i in np.flatnonzero(R > 0):
-        ii = np.asarray(tree.query_ball_point(C[i], R[i]), int)
-        if not len(ii):
+    # every (triangle, nearby point) pair at once, in chunks (a loop over the
+    # triangles took ~11 s of a build)
+    tris = np.flatnonzero(R > 0)
+    for c0 in range(0, len(tris), 200_000):
+        ti = tris[c0 : c0 + 200_000]
+        near = tree.query_ball_point(C[ti], R[ti])
+        n_ = np.fromiter((len(x) for x in near), np.int64, len(near))
+        if not n_.sum():
             continue
-        a, b_, c = T[i]
-        v0, v1, v2 = b_[:2] - a[:2], c[:2] - a[:2], pts[ii, :2] - a[:2]
-        den = v0[0] * v1[1] - v1[0] * v0[1]
-        if den == 0:
-            continue
-        u = (v2[:, 0] * v1[1] - v1[0] * v2[:, 1]) / den
-        v = (v0[0] * v2[:, 1] - v2[:, 0] * v0[1]) / den
-        inside = (u >= 0) & (v >= 0) & (u + v <= 1)
+        t_ = np.repeat(ti, n_)
+        p_ = np.fromiter((j for x in near for j in x), np.int64, int(n_.sum()))
+        a, b_, c = T[t_, 0], T[t_, 1], T[t_, 2]
+        v0, v1, v2 = b_[:, :2] - a[:, :2], c[:, :2] - a[:, :2], pts[p_, :2] - a[:, :2]
+        den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+        ok = den != 0
+        den = np.where(ok, den, 1.0)
+        u = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
+        v = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
+        inside = ok & (u >= 0) & (v >= 0) & (u + v <= 1)
         if inside.any():
-            z = a[2] + u * (b_[2] - a[2]) + v * (c[2] - a[2])
-            k = ii[inside]
-            out[k] = np.maximum(out[k], z[inside] - pts[k, 2])
+            z = a[:, 2] + u * (b_[:, 2] - a[:, 2]) + v * (c[:, 2] - a[:, 2])
+            np.maximum.at(out, p_[inside], z[inside] - pts[p_[inside], 2])
     return out
 
 
