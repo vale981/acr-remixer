@@ -1679,7 +1679,6 @@ def build_wp_stage(
             synth_bend["z"] = LinearNDInterpolator(synth_strips[0].terrain_v[:, :2], synth_strips[0].terrain_v[:, 2])
         if cfg.synthetic_range:  # tree spots, on the strip's final terrain
             from scipy.interpolate import LinearNDInterpolator
-            from scipy.stats import qmc
 
             from .synth import ground_field
 
@@ -1692,8 +1691,10 @@ def build_wp_stage(
             mid_ = new_cl[(cl_s >= a_s) & (cl_s <= b_s)]
             lo_, hi_ = mid_[:, :2].min(0) - 270.0, mid_[:, :2].max(0) + 270.0
             rng_ = np.random.default_rng(int(cfg.synthetic_range[1]) % 9973)
-            Q = qmc.PoissonDisk(2, radius=6.0 / float(max(hi_ - lo_)), seed=rng_).fill_space()
-            Q = lo_ + Q * float(max(hi_ - lo_))
+            # a jittered 7.5 m grid (no rows): spots at least 1.5 m apart, about as dense as
+            # a Poisson disk of 6 m (which took ~55 s over this area)
+            gx_, gy_ = np.meshgrid(np.arange(lo_[0], hi_[0], 7.5), np.arange(lo_[1], hi_[1], 7.5))
+            Q = np.c_[gx_.ravel(), gy_.ravel()] + rng_.uniform(-3.0, 3.0, (gx_.size, 2))
             d_all, _ = cKDTree(resample(new_cl, 2.0)[:, :2]).query(Q)
             d_mid, _ = cKDTree(mid_[:, :2]).query(Q)
             # out to 250 m: within 60 m only, the hillsides beyond were bare
