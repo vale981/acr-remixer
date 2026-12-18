@@ -115,7 +115,13 @@ def test_character_shapes_the_road_and_stats_show_it():
     p0 = np.array([0, 0, 300.0])
     base = road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=1))
     twisty = road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=1, character=Character.parse("10-60")))
-    flat = road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=1, character=Character.parse(hills=0.0)))
+    flat = road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=1, character=Character.parse(hills=0.0, crests=0.0)))
+
+    def crests(per_km):
+        ch = Character.parse(crests=per_km)
+        return sum(road_stats(generate_middle(p0, 0.0, 0.0, 3000, seed=s, character=ch))["crests"] for s in (1, 2, 3))
+
+    assert crests(2.0) > crests(0.0)
     assert twisty["corners_per_km"] > base["corners_per_km"]
     assert twisty["straight_mean_m"] < base["straight_mean_m"]
     assert flat["climb_m"] < 1 and flat["max_grade_pct"] < 0.5
@@ -128,14 +134,14 @@ def test_character_shapes_the_road_and_stats_show_it():
 
 def test_character_tag_in_the_stage_name():
     """Only a non-default character changes a generated stage's name and
-    folder; the GUI's test pins the same tag (X2D6D0618)."""
+    folder; the GUI's test pins the same tag (XFE3115C1)."""
     from types import SimpleNamespace as N
 
     from stagegen.cli import _char_tag
 
-    assert _char_tag(N(straights="", alternate=None, hills=None)) == ""
-    assert _char_tag(N(straights="25-160", alternate=0.7, hills=1.0)) == ""
-    assert _char_tag(N(straights="10-60", alternate=0.8, hills=1.0)) == "X2D6D0618"
+    assert _char_tag(N(straights="", alternate=None, hills=None, crests=None)) == ""
+    assert _char_tag(N(straights="25-160", alternate=0.7, hills=1.0, crests=1.0)) == ""
+    assert _char_tag(N(straights="10-60", alternate=0.8, hills=1.0, crests=None)) == "XFE3115C1"
 
 
 def test_pacenotes_in_the_games_words():

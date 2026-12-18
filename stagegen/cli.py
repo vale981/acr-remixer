@@ -164,14 +164,25 @@ def _fnv_tag(text: str) -> str:
 
 
 def _char_tag(a) -> str:
-    """A generated road's character (--straights, --alternate, --hills) in
-    its name when not the default: "X" + the FNV tag of 'MIN-MAX|ALT|HILLS'
-    (e.g. '25-160|0.70|1.00'; the GUI computes the same), else ""."""
+    """A generated road's character (--straights, --alternate, --hills,
+    --crests) in its name when not the default: "X" + the FNV tag of
+    'MIN-MAX|ALT|HILLS|CRESTS' (e.g. '25-160|0.70|1.00|1.0'; the GUI computes
+    the same), else ""."""
+    ch = _character(a)
+    text = f"{ch.straight_min:.0f}-{ch.straight_max:.0f}|{ch.alternate:.2f}|{ch.hills:.2f}|{ch.crests:.1f}"
+    return "" if text == "25-160|0.70|1.00|1.0" else "X" + _fnv_tag(text)
+
+
+def _character(a):
+    """The generated road's character from the command line."""
     from .build.synth import Character
 
-    ch = Character.parse(getattr(a, "straights", "") or "", getattr(a, "alternate", None), getattr(a, "hills", None))
-    text = f"{ch.straight_min:.0f}-{ch.straight_max:.0f}|{ch.alternate:.2f}|{ch.hills:.2f}"
-    return "" if text == "25-160|0.70|1.00" else "X" + _fnv_tag(text)
+    return Character.parse(
+        getattr(a, "straights", "") or "",
+        getattr(a, "alternate", None),
+        getattr(a, "hills", None),
+        getattr(a, "crests", None),
+    )
 
 
 def _seq_tag(a) -> str:
@@ -215,7 +226,7 @@ def _synthetic_middle(a, best):
     join shears per state: none, the joins are exact)."""
     import numpy as np
 
-    from .build.synth import Character, corner_mix, generate_middle, road_stats, road_widths, stats_line
+    from .build.synth import corner_mix, generate_middle, road_stats, road_widths, stats_line
     from .geometry import arclength
     from .layout import Layout
     from .model import Pacenote, Piece
@@ -245,9 +256,7 @@ def _synthetic_middle(a, best):
         avoid=A,
         end_grade=g1,
         notes=getattr(a, "pacenotes", "") or None,
-        character=Character.parse(
-            getattr(a, "straights", "") or "", getattr(a, "alternate", None), getattr(a, "hills", None)
-        ),
+        character=_character(a),
     )
     print("generated road: " + stats_line(road_stats(mid)), flush=True)
     he, _ = dir_at(mid, True)
@@ -941,6 +950,13 @@ def main(argv=None):
         default=None,
         metavar="SCALE",
         help="generated road: how hilly (0 flat, 1 the default, 2 twice as steep; grades stay within 12 %%)",
+    )
+    b.add_argument(
+        "--crests",
+        type=float,
+        default=None,
+        metavar="PER_KM",
+        help="generated road: crests the co-driver calls, per km (default 1; 0: none)",
     )
     b.add_argument(
         "--code",

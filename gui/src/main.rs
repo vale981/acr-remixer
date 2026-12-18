@@ -115,6 +115,8 @@ struct Prefs {
     gen_straight_max: f32,
     gen_alternate: f32,
     gen_hills: f32,
+    /// generated road: crests the co-driver calls, per km (`--crests`)
+    gen_crests: f32,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -174,6 +176,7 @@ impl Default for Prefs {
             gen_straight_max: 160.0,
             gen_alternate: 0.7,
             gen_hills: 1.0,
+            gen_crests: 1.0,
             forest: true,
             grass: true,
             foliage: true,
@@ -297,18 +300,18 @@ fn fnv_tag(text: &str) -> String {
 }
 
 /// The text of a generated road's character, as the backend's _char_tag
-/// writes it ("25-160|0.70|1.00").
+/// writes it ("25-160|0.70|1.00|1.0").
 fn char_text(p: &Prefs) -> String {
     format!(
-        "{:.0}-{:.0}|{:.2}|{:.2}",
-        p.gen_straight_min, p.gen_straight_max, p.gen_alternate, p.gen_hills
+        "{:.0}-{:.0}|{:.2}|{:.2}|{:.1}",
+        p.gen_straight_min, p.gen_straight_max, p.gen_alternate, p.gen_hills, p.gen_crests
     )
 }
 
 /// = backend _char_tag: "X" + its FNV tag when not the default, else "".
 fn char_tag(p: &Prefs) -> String {
     let t = char_text(p);
-    if t == "25-160|0.70|1.00" {
+    if t == "25-160|0.70|1.00|1.0" {
         String::new()
     } else {
         format!("X{}", fnv_tag(&t))
@@ -1430,7 +1433,7 @@ impl App {
             if !p.gen_notes.trim().is_empty() {
                 args.push("--pacenotes".into());
                 args.push(norm_notes(&p.gen_notes));
-            } else if !char_tag(p).is_empty() {
+            } else if !char_tag(&p).is_empty() {
                 args.extend([
                     "--straights".to_string(),
                     format!("{:.0}-{:.0}", p.gen_straight_min, p.gen_straight_max),
@@ -1438,6 +1441,8 @@ impl App {
                     format!("{:.2}", p.gen_alternate),
                     "--hills".into(),
                     format!("{:.2}", p.gen_hills),
+                    "--crests".into(),
+                    format!("{:.1}", p.gen_crests),
                 ]);
             }
         } else {
@@ -2101,6 +2106,12 @@ impl eframe::App for App {
                                     .custom_formatter(|v, _| format!("{v:.1}x")),
                             )
                             .on_hover_text("0: flat, 1: the default climbs, crests and dips, 2: twice as steep (grades stay within 12 %)");
+                            ui.add(
+                                egui::Slider::new(&mut p.gen_crests, 0.0..=4.0)
+                                    .text("crests per km")
+                                    .custom_formatter(|v, _| format!("{v:.1}")),
+                            )
+                            .on_hover_text("Crests the co-driver calls (default 1 per km; 0: none)");
                         });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
@@ -2704,7 +2715,7 @@ mod tests {
     #[test]
     fn generated_road_character_folder_matches_the_backend() {
         // the backend (_out_dir with _char_tag) tags only a non-default character;
-        // X2D6D0618 = FNV of "10-60|0.80|1.00" (tests/test_synth.py checks the same)
+        // XFE3115C1 = FNV of "10-60|0.80|1.00|1.0" (tests/test_synth.py checks the same)
         let mut p = Prefs {
             stage: "WalesS4HafrenSouth".into(),
             out_dir: "out".into(),
@@ -2716,7 +2727,7 @@ mod tests {
         p.gen_straight_min = 10.0;
         p.gen_straight_max = 60.0;
         p.gen_alternate = 0.8;
-        assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_gen1L3000X2D6D0618"));
+        assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_gen1L3000XFE3115C1"));
     }
 
     fn lines(input: &[u8]) -> Vec<String> {

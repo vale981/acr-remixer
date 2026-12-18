@@ -222,17 +222,30 @@ class Character:
     between corners (m, drawn evenly from min to max), the share of corners
     turning the other way than the one before, and how hilly it is (1: the
     default climbs, crests and dips; 0: flat, 2: twice as steep, within
-    MAX_GRADE)."""
+    MAX_GRADE), and crests per km (a rise of 1.5-2.5 m over 60-90 m on the
+    road: the smooth profile alone gave none the co-driver calls, where the
+    game's own stages have about one per km)."""
 
     straight_min: float = 25.0
     straight_max: float = 160.0
     alternate: float = 0.7
     hills: float = 1.0
+    crests: float = 1.0
 
     @classmethod
-    def parse(cls, straights: str = "", alternate: float | None = None, hills: float | None = None) -> Character:
+    def parse(
+        cls,
+        straights: str = "",
+        alternate: float | None = None,
+        hills: float | None = None,
+        crests: float | None = None,
+    ) -> Character:
         """straights '25-160' (m); the others as given (None: the default)."""
         ch = cls()
+        if crests is not None:
+            if crests < 0:
+                raise ValueError("crests: per km, 0 or more")
+            ch.crests = float(crests)
         if straights.strip():
             lo, _, hi = straights.replace(" ", "").partition("-")
             ch.straight_min, ch.straight_max = float(lo), float(hi or lo)
@@ -311,7 +324,17 @@ def generate_middle(
         g_long = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
         g_short = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 20.0)
         g = g_long / max(float(g_long.std()), 1e-9) * 0.055 + g_short / max(float(g_short.std()), 1e-9) * 0.025
-        g = np.clip(g * ch.hills, -MAX_GRADE, MAX_GRADE)
+        g = g * ch.hills
+        if planned is None and ch.crests > 0:
+            # crests the co-driver calls, about ch.crests per km: a rise of
+            # 2-3 m over 50-70 m, added to the grade (the limit below holds)
+            s_c = 100.0 + rng.exponential(1000.0 / ch.crests)
+            while s_c < len(g) * ds - 150.0:
+                L_c, h_c = rng.uniform(50.0, 70.0), rng.uniform(2.0, 3.0)
+                i0, i1 = int(s_c / ds), int((s_c + L_c) / ds)
+                g[i0:i1] += h_c * np.pi / L_c * np.cos(np.linspace(0.0, np.pi, i1 - i0))
+                s_c += L_c + 100.0 + rng.exponential(1000.0 / ch.crests)
+        g = np.clip(g, -MAX_GRADE, MAX_GRADE)
         n = len(g)
         w0 = np.clip(1.0 - np.arange(n) * ds / 80.0, 0.0, 1.0)  # starts with the incoming grade
         w1 = np.clip(1.0 - (n - 1 - np.arange(n)) * ds / 80.0, 0.0, 1.0)  # ends with the outgoing one
