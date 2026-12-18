@@ -54,7 +54,6 @@ from .mesh_clip import (
     surface_over,
     warp_payload,
 )
-from .wp_hash import all_cells_in_top_level, drop_cells, widen_cell_data
 from ..progress import progress, span
 from .foliage import hide_instances, move_hism
 from .hlod import mesh_world_bounds, transform_mesh
@@ -90,8 +89,6 @@ class WPConfig:
     loading_range_cm: float = 3.0e6
     tag: str = "Stagegen"
     debug_spawn_s: float | None = None  # test builds: spawn the car this far along the new route
-    all_cells_loaded: bool = False  # experimental, hides HLODs (see build_wp_stage)
-    hlod_visuals: bool = False  # experiment: tile cells never load (also hides the forest)
     hlod_hide: bool = True  # empty all HLOD proxy meshes (cells are always loaded)
     filler: bool = True  # backdrop terrain becomes ground under the whole new stage
     filler_below: float = 1.5  # m: filler sits this far below the stage terrain
@@ -123,13 +120,6 @@ class WPConfig:
     # parked one) stretch them across the map. "hide": park every tape pole
     # (the tapes go with them); "move": move poles like props (stretches)
     tapes: str = "hide"
-    debug_dup_cells: tuple = ()  # test builds (own level): duplicate these cells (source IDs), unmoved
-    debug_dup_grid: bool = True  # test builds: register the duplicates in the streaming grid
-    debug_dup_same_pkg: bool = False  # test builds: duplicates stream the source cell package (no copy)
-    debug_dup_new_guid: bool = True  # test builds: duplicates get their own cell GUID
-    # test builds (own level): also stream every cell (except its route cells)
-    # of this other level, unmoved (mixing stages: can one level host another's cells?)
-    debug_foreign_level: str | None = None
     giant_mesh_m: float = 400.0  # m: meshes wider than this are scenery, never moved as props
     # m: meshes longer than this (rockfaces, embankments) are split over
     # the pieces using them, like their collision, instead of moving whole with one
@@ -772,12 +762,6 @@ def build_wp_stage(
 
     def lsrc(layer: int) -> int:
         return 0 if mix is None else mix.layer_src.get(layer, 0)
-
-    fws = None
-    if cfg.debug_foreign_level:
-        from ..extract.real import load_wp_source
-
-        fws = load_wp_source(fs, cfg.debug_foreign_level)
 
     # ---- placement of the new stage
     xs = [grid.x0 + grid.cell * k[1] for k in grid.tiles]
@@ -1853,9 +1837,8 @@ def build_wp_stage(
             owner = ex[c.owner].name if c.owner < len(ex) else ""
             p_m = c.loc / 100
             if c.rule.L == 26:  # runtime virtual texture volume
-                cover = new_cl if fws is None else np.vstack([new_cl, fws.stage.points])  # test: unmoved foreign cells
-                lo = np.r_[cover[:, :2].min(0) - 300, cover[:, 2].min() - 150]
-                hi = np.r_[cover[:, :2].max(0) + 300, cover[:, 2].max() + 300]
+                lo = np.r_[new_cl[:, :2].min(0) - 300, new_cl[:, 2].min() - 150]
+                hi = np.r_[new_cl[:, :2].max(0) + 300, new_cl[:, 2].max() + 300]
                 pl = patched_payload(pk, c, lo * 100, c.rot if c.rot is not None else np.zeros(3), (hi - lo) * 100)
                 pl, dropped = _drop_streaming_mips(pl, pk.names)
                 payl[c.export] = pl
@@ -2092,29 +2075,6 @@ def build_wp_stage(
     cell_size, rng = struct.unpack_from("<if", b, k_cell)
     struct.pack_into("<f", b, k_cell + 4, cfg.loading_range_cm)
     payloads[ws.main][hi_] = bytes(b)
-    if cfg.hlod_visuals:
-        # track tiles do not render once moved; keep their cells unloaded so the
-        # (moved) HLOD track meshes in the main level are what is drawn
-        tile_cell_names = {
-            p.rsplit("/", 1)[-1][:-5]
-            for p, pk in pkgs.items()
-            if p != ws.main and any(tile_re.match(e.name) for e in pk.exports)
-        }
-        refs = {i + 1 for i, e in enumerate(main.exports) if e.name in tile_cell_names}
-        nb2, ndrop = drop_cells(payloads[ws.main][hi_], refs)
-        payloads[ws.main][hi_] = nb2
-        rep.checks.append(f"streaming: {ndrop} track-tile cells never load (HLOD visuals)")
-    if cfg.all_cells_loaded:
-        # experimental: register every cell in the top-level cell and widen its
-        # record. NOTE: this hides the HLODs, which are the visible track in ACR.
-        nb, hst = all_cells_in_top_level(bytes(b))
-        payloads[ws.main][hi_] = nb
-        for i, e in enumerate(main.exports):
-            if e.name.startswith("WorldPartitionRuntimeCellDataSpatialHash"):
-                nbp = widen_cell_data(main.export_bytes(e), hst["level"])
-                if nbp is not None:
-                    payloads[ws.main][i] = nbp
-        rep.checks.append(f"streaming: all {hst['cells']} cells in grid level {hst['level']}, records widened")
 
     # ---- HLOD track meshes: the visible road/terrain in ACR. World-space
     # meshes (one per track tile) in the main level; move + clip them in place.
@@ -3415,60 +3375,6 @@ def build_wp_stage(
         for key, new_path, data, src_p in filler_clone_pkgs:  # extra filler tiles' meshes
             out_pkgs[key] = (new_path, rename_package(data, ren))
             src_of[key] = src_p
-        if cfg.debug_dup_cells:
-            from .wp_dup import copy_cell_package, duplicate_cells, new_cell_id
-
-            new_lp = f"/Game/Levels/{cfg.own_level}"
-            copies = [(src, new_cell_id(src, k)) for k, src in enumerate(cfg.debug_dup_cells)]
-            mp, md = out_pkgs[ws.main]
-            out_pkgs[ws.main] = (
-                mp,
-                duplicate_cells(md, new_lp, copies, cfg.debug_dup_grid, cfg.debug_dup_same_pkg, cfg.debug_dup_new_guid),
-            )
-            for src, new in [] if cfg.debug_dup_same_pkg else copies:
-                cp = next(p for p in ws.cells if p.rsplit("/", 1)[1].split(".")[0] == src)
-                np_, cd = out_pkgs[cp]
-                key = f"{cp}#dup#{new}"
-                out_pkgs[key] = (np_.replace(src, new), copy_cell_package(cd, new_lp, src, new))
-                src_of[key] = cp
-            rep.checks.append(f"debug: duplicated cells {copies}")
-        if cfg.debug_foreign_level:
-            # the other level's cells, renamed into this level; their records in
-            # the main level are clones of one of this level's cells (the
-            # loading range covers the whole map, so where they sit in the
-            # streaming grid does not matter)
-            from .wp_dup import copy_foreign_cell_package, data_layer_cells, duplicate_cells, new_cell_id
-
-            fl = cfg.debug_foreign_level
-            # cells of a data layer hold one variant's gameplay actors (start,
-            # finish, triggers, respawn planes) or rally props: left out (the
-            # clone of a host cell record would make every variant active)
-            layered = data_layer_cells(fs.read(fws.main))
-            tmpl = next(p for p in ws.cells if p not in ws.route_cells).rsplit("/", 1)[1].split(".")[0]
-
-            copies, swapped = [], set()
-            for k, cp in enumerate(c for c in fws.cells if c not in fws.route_cells):
-                fid = cp.rsplit("/", 1)[1].split(".")[0]
-                if fid in layered:
-                    continue
-                data = fs.read(cp)
-                fpk = Package(data)  # imports are by package name + object hash, not in the name map
-                swap = {n: h for n in fpk.names + fpk.imported_package_names() if (h := _host_twin(fs, n, fl, lvl))}
-                swapped |= set(swap)
-                new = new_cell_id(f"{fl}/{fid}", k)
-                key = f"{cp}#foreign"
-                out_pkgs[key] = (
-                    f"acr/Content/Levels/{cfg.own_level}/_Generated_/{new}.umap",
-                    copy_foreign_cell_package(data, fl, fid, cfg.own_level, new, swap),
-                )
-                src_of[key] = cp
-                copies.append((tmpl, new))
-            mp, md = out_pkgs[ws.main]
-            out_pkgs[ws.main] = (mp, duplicate_cells(md, f"/Game/Levels/{cfg.own_level}", copies))
-            rep.checks.append(
-                f"debug: {len(copies)} cells of {fl} streamed unmoved, {len(layered)} data-layer cells left out "
-                f"(template cell {tmpl}); swapped for the host's: {', '.join(sorted(s.rsplit('/', 1)[1] for s in swapped))}"
-            )
         if dup_pkgs:
             # repeated tiles: layer k's clipped tile meshes as copies under
             # /Game/Stagegen/<name>/L<k>/, and the cell copies (new IDs,

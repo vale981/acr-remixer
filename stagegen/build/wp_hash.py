@@ -14,9 +14,7 @@
         [7..] GridBounds etc. (copied verbatim)
 
 Cells are found at runtime by grid coordinate around the streaming source,
-i.e. by where their actors *used* to be. `all_cells_in_top_level` registers
-every cell in the highest occupied level's cell, the one that already holds
-the variant route cells and is loaded wherever the stage is driven.
+i.e. by where their actors *used* to be.
 """
 
 from __future__ import annotations
@@ -105,55 +103,3 @@ def read_grid(payload: bytes):
             lr_off = r.p
         r.p += GRID_FIELD_SIZES[f]
     raise ValueError("grid has no GridLevels")
-
-
-# WorldPartitionRuntimeCellDataSpatialHash: [0] Position FVector, [1] Extent f32,
-# [2] ContentBounds FBox (2 x FVector + bIsValid), [4] GridName FName,
-# [6] HierarchicalLevel i32; then native data (u32 + FString debug name).
-CELLDATA_SIZES = {0: 24, 1: 4, 2: 49, 4: 8, 6: 4}
-
-
-def widen_cell_data(payload: bytes, level: int, half: float = 1.0e7) -> bytes | None:
-    """Make a cell record cover the whole world as a top-level cell, so no
-    bounds test rejects it wherever its actors now are. None if the layout is
-    not the one documented above."""
-    r = Reader(payload, 0)
-    h = r.header()
-    if not set(h) <= set(CELLDATA_SIZES) or 4 not in h:
-        return None
-    vals = {}
-    for f in h:
-        vals[f] = payload[r.p : r.p + CELLDATA_SIZES[f]]
-        r.p += CELLDATA_SIZES[f]
-    tail = payload[r.p :]
-    box = struct.pack("<6d", -half, -half, -half / 10, half, half, half / 10) + b"\x01"
-    out = _hdr_for([1, 2, 4, 6]) + struct.pack("<f", half) + box + vals[4] + struct.pack("<i", level)
-    return out + tail
-
-
-def drop_cells(payload: bytes, refs_to_drop: set) -> tuple[bytes, int]:
-    """Remove cells from the streaming grid so they never load (their HLODs stay shown)."""
-    levels, a, b, _ = read_grid(payload)
-    n = 0
-    for lv in levels:
-        for cell in lv.layer_cells:
-            keep = [x for x in cell if x not in refs_to_drop]
-            n += len(cell) - len(keep)
-            cell[:] = keep
-    return payload[:a] + _write_levels(levels) + payload[b:], n
-
-
-def all_cells_in_top_level(payload: bytes) -> tuple[bytes, dict]:
-    levels, a, b, _ = read_grid(payload)
-    refs = []
-    for lv in levels:
-        for cell in lv.layer_cells:
-            refs += [x for x in cell if x not in refs]
-    top = max(i for i, lv in enumerate(levels) if lv.layer_cells)
-    if len(levels[top].layer_cells) != 1 or len(levels[top].mapping) != 1:
-        raise ValueError("top grid level has more than one cell")
-    coord = levels[top].mapping[0][0]
-    new = [Level([], []) for _ in levels]
-    new[top] = Level([refs], [(coord, 0)])
-    stats = {"cells": len(refs), "level": top, "before": [sum(map(len, lv.layer_cells)) for lv in levels]}
-    return payload[:a] + _write_levels(new) + payload[b:], stats
