@@ -2077,17 +2077,17 @@ impl eframe::App for App {
                                         .range(0.0..=1000.0)
                                         .speed(5.0)
                                         .suffix(" m"),
-                                );
+                                )
+                                .on_hover_text("Shortest straight between corners (default 25 m)");
                                 ui.label("to");
                                 ui.add(
                                     egui::DragValue::new(&mut p.gen_straight_max)
                                         .range(0.0..=1000.0)
                                         .speed(5.0)
                                         .suffix(" m"),
-                                );
-                            })
-                            .response
-                            .on_hover_text("Between corners; short straights make a twisty road (default 25 to 160 m)");
+                                )
+                                .on_hover_text("Longest straight (default 160 m); short straights make a twisty road");
+                            });
                             p.gen_straight_max = p.gen_straight_max.max(p.gen_straight_min);
                             ui.add(
                                 egui::Slider::new(&mut p.gen_alternate, 0.0..=1.0)
