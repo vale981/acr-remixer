@@ -306,6 +306,29 @@ local function after_event_init()
     set_weather()
 end
 
+-- the service park before the stage: its own state machine's way on to the
+-- stage (a pad's A needs the game window in front, which it isn't always)
+local SP_TRIGGERS = { "GoToRace", "Race", "StartSession", "ReadyToRace", "Proceed" }
+local sp_done = false
+local function service_park_page_up()
+    for _, w in ipairs(insts("WB_ServiceParkPage_C")) do
+        local ok, a = pcall(function() return w:IsActivated() end)
+        if ok and a then return true end
+    end
+    return false
+end
+local function leave_service_park()
+    if sp_done or not launch_fired or os.time() - launch_at > 300 then return end
+    if in_car() then
+        sp_done = true
+        return
+    end
+    if not service_park_page_up() then return end -- (its state machine passes through others first)
+    for _, trig in ipairs(SP_TRIGGERS) do
+        if fsm_fire("FSM_ServiceParkClient_C", trig) then return end -- again next time, until in the car
+    end
+end
+
 if launch_stage then
     for _, path in ipairs({ "/Script/acr.GarageComponent:SelectTrackVariant",
         "/Script/acr.PlayerRaceConfigurationComponent:ServerSetTrack" }) do
@@ -329,6 +352,15 @@ if launch_stage then
             if fsm_fire("FSM_MainPCClient_C", "QuickGoToTrack") then
                 launch_fired, launch_at = true, os.time()
             end
+        end)
+        return false
+    end)
+    LoopAsync(2000, function() -- then, in the service park, on to the stage
+        if sp_done or (launch_fired and os.time() - launch_at > 300) then return true end
+        if not launch_fired then return false end
+        ExecuteInGameThread(function()
+            local ok, err = pcall(leave_service_park)
+            if not ok then print("[StageTest] launch: service park: " .. tostring(err) .. "\n") end
         end)
         return false
     end)
