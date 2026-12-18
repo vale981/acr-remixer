@@ -701,6 +701,10 @@ def _giant_mesh_components(fs, pk: Package, limit_m: float) -> dict:
         except Exception:
             continue
         q = r.p - e.data_offset
+        # property 0 (4 bytes) may come first (Elatia's SM_GreElaMountA: a
+        # 2.2 km mountain read as a small prop, left floating where it was)
+        if pres[:2] == [0, 4]:
+            pres, q = pres[1:], q + 4
         if pres and pres[0] == 4 and q + 4 <= e.serial_size:
             ref = struct.unpack_from("<i", pk.d, e.data_offset + q)[0]
             if ref in ref_name:
