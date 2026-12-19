@@ -560,6 +560,11 @@ class Bend:
         t = np.gradient(self.C[:, :2], axis=0)
         self.t = t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
         self.tree = cKDTree(self.C[:, :2])
+        # the whole source road: a point belongs to the bent stretch only if
+        # that is its nearest road (where the road passes itself, e.g. after a
+        # hairpin, the other leg was bent along: a second road beside the new
+        # one, with its stones)
+        self.full, self.full_s = cKDTree(np.asarray(src_pts)[:, :2]), np.asarray(src_s, np.float64)
         self.s_a, self.s_b, self.lim = s_a, s_b, lim
         self.new = np.asarray(new_cl, np.float64)
         self.new_s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(self.new[:, :2], axis=0), axis=1))]
@@ -600,6 +605,10 @@ class Bend:
         lat = (d * n).sum(1)
         dz = P[:, 2] - self.C[i, 2]
         inside = (s >= self.s_a) & (s <= self.s_b) & (np.abs(lat) <= lim)
+        if inside.any():
+            _, j = self.full.query(P[inside, :2])
+            s_own = self.full_s[j]
+            inside[np.flatnonzero(inside)] = (s_own >= self.s_a - 20.0) & (s_own <= self.s_b + 20.0)
         sn = np.clip(self.new_a + (s - self.s_a), 0.0, self.new_s[-1])
         cx = np.interp(sn, self.new_s, self.new[:, 0])
         cy = np.interp(sn, self.new_s, self.new[:, 1])

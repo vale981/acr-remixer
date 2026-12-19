@@ -221,6 +221,21 @@ def test_bend_maps_road_onto_the_generated_route():
     assert abs(P[0, 2] - 50.1) < 0.05
 
 
+def test_bend_leaves_out_another_leg_of_the_source_road():
+    from stagegen.build.synth import Bend
+
+    # out along y=0 to x=500, a hairpin, back along y=10: the way back passes
+    # the bent stretch (s 100-300) 10 m away, within the lateral limit
+    out_ = np.c_[np.arange(0, 501, 1.0), np.zeros(501)]
+    back = np.c_[np.arange(500, -1, -1.0), np.full(501, 10.0)]
+    xy = np.vstack([out_, back])
+    src = np.c_[xy, np.zeros(len(xy))]
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    b = Bend(src, s, 100.0, 300.0, src[:600], 100.0, lim=22.5)
+    _, inside = b(np.array([[200.0, 3.0, 0.0], [200.0, 10.0, 0.0], [200.0, 11.0, 0.0]]))
+    assert inside.tolist() == [True, False, False]  # its own verge yes, the other leg no
+
+
 def test_bend_widen_scales_the_road_and_shifts_the_rest():
     from stagegen.build.synth import Bend
 
