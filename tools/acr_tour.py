@@ -45,6 +45,7 @@ def main():
         help="tour a real stage session (the game's quick start, see acr_launch.py; clear weather at noon) "
         "instead of the level opened on its own",
     )
+    ap.add_argument("--time", type=float, default=12.0, help="--quick: start time, hours (default noon; 0: night)")
     a = ap.parse_args()
     py = sys.executable
     level = json.load(open(glob.glob(os.path.join(a.build, "*.stagegen.json"))[0], encoding="utf-8"))["name"]
@@ -68,7 +69,7 @@ def main():
         try:
             # the last Single Stage's weather and time otherwise (a pink-grey
             # haze in the first try); 0: EWeatherType's first, clear
-            pad = launch(variant_of(a.build), weather=0, time_s=12 * 3600)
+            pad = launch(variant_of(a.build), weather=0, time_s=a.time * 3600)
             if pad is None:
                 return 1
             drive_off(pad)
