@@ -7,7 +7,7 @@ the requested track variant.
 
     py tools/acr_launch.py out/<stage>              # install the build, drive its forward variant
     py tools/acr_launch.py out/<stage> --reverse
-    py tools/acr_launch.py --variant WalesS4HafrenSouthFullForward
+    py tools/acr_launch.py --variant WelesS4HafrenSouthFullForward   # (the game's spelling)
 
 Waits until the player sits in the car (the mod's ui.txt says IN_CAR) and
 leaves the game running. Car, weather and options: the last Single Stage's.
@@ -31,6 +31,23 @@ def variant_of(build: str, reverse: bool = False) -> str:
     """The track variant row of a built stage (its forward or reverse)."""
     meta = json.load(open(glob.glob(os.path.join(build, "*.stagegen.json"))[0], encoding="utf-8"))
     return meta["name"] + ("FullReverse" if reverse else "FullForward")
+
+
+def known_variants() -> set[str]:
+    """Track variant rows the game knows: the base game's (DT_Tracks; note its
+    spelling, e.g. WelesS4HafrenSouthFullForward) and the installed stages'."""
+    sys.path.insert(0, os.path.join(HERE, ".."))
+    from stagegen.build.tables import STAGE_META, T_TRACKS, Table
+    from stagegen.extract.iostore import base_game_fs
+    from stagegen.extract.real import DEFAULT_PAKS
+    from stagegen.extract.zen import Package
+
+    out = {str(n) for n in Table(Package(base_game_fs(DEFAULT_PAKS).read(T_TRACKS))).names}
+    out = {n for n in out if n.endswith(("Forward", "Reverse"))}
+    for f in glob.glob(os.path.join(DEFAULT_PAKS, "~mods", "*" + STAGE_META)):
+        name = json.load(open(f, encoding="utf-8"))["name"]
+        out |= {name + "FullForward", name + "FullReverse"}
+    return out
 
 
 def launch(variant: str, build: str | None = None, timeout: float = 300, weather=None, time_s=None):
@@ -92,7 +109,9 @@ def launch(variant: str, build: str | None = None, timeout: float = 300, weather
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("build", nargs="?", help="a built stage folder (installed first)")
-    ap.add_argument("--variant", help="a track variant row instead (e.g. WalesS4HafrenSouthFullForward)")
+    ap.add_argument(
+        "--variant", help="a track variant row instead (e.g. WelesS4HafrenSouthFullForward: the game's spelling)"
+    )
     ap.add_argument("--reverse", action="store_true", help="the build's reverse variant")
     ap.add_argument("--timeout", type=float, default=300, help="seconds to reach the car")
     ap.add_argument("--weather", type=int, help="weather type (EWeatherType number; 0: clear)")
@@ -101,6 +120,15 @@ def main() -> int:
     if not (a.build or a.variant):
         ap.error("a build or --variant")
     variant = a.variant or variant_of(a.build, a.reverse)
+    if a.variant:
+        # an unknown row crashed the game while loading (the base game spells
+        # Wales "Weles" in its rows: WalesS4HafrenSouthFullForward isn't one)
+        known = known_variants()
+        if variant not in known:
+            import difflib
+
+            near = difflib.get_close_matches(variant, sorted(known), n=3, cutoff=0.6)
+            ap.error(f"no track variant {variant}" + (f"; did you mean {', '.join(near)}?" if near else ""))
     t_s = None if a.time is None else a.time * 3600
     return 0 if launch(variant, a.build, a.timeout, a.weather, t_s) is not None else 1
 
