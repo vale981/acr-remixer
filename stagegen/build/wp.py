@@ -1538,7 +1538,7 @@ def build_wp_stage(
             if in_b.any():
                 idx, P_b = idx[in_b], P_b[in_b]
                 ex_, _ = synth_bend["map"](W[idx] + [1.0, 0.0, 0.0])
-                if "z" in synth_bend:  # on the strip's terrain (the real terrain doesn't show)
+                if "z" in synth_bend:  # on the strip's surface (the real terrain doesn't show)
                     z_ = synth_bend["z"](P_b[:, :2])
                     P_b[:, 2] = np.where(np.isfinite(z_), z_, P_b[:, 2])
                 NW[idx] = P_b
@@ -1675,11 +1675,25 @@ def build_wp_stage(
         synth_bend["half"] = half_
         synth_bend["section"] = synth_section
         if "map" in synth_bend:
-            # the strip's terrain heights (the visible ground beside the bent
-            # road): instances bent onto the stretch stand on it
-            from scipy.interpolate import LinearNDInterpolator
+            # the strip's surface heights (its road and the visible ground
+            # beside it): instances bent onto the stretch stand on it. From
+            # its triangles: interpolating the terrain's vertices alone
+            # bridged the road between its verges, pebbles on the road of a
+            # cutting floated a metre above it.
+            st_ = synth_strips[0]
+            strip_col = Collision(
+                np.vstack([st_.road_v[st_.road_t], st_.terrain_v[st_.terrain_t]]),
+                np.zeros(len(st_.road_t) + len(st_.terrain_t), int),
+                np.ones(len(st_.road_t) + len(st_.terrain_t)),
+                [],
+                [],
+            )
 
-            synth_bend["z"] = LinearNDInterpolator(synth_strips[0].terrain_v[:, :2], synth_strips[0].terrain_v[:, 2])
+            def strip_z(xy):
+                xy = np.atleast_2d(xy)[:, :2]
+                return probe(strip_col, xy, np.full(len(xy), 1e9))[0]  # the highest surface (nan: none)
+
+            synth_bend["z"] = strip_z
         if cfg.synthetic_range:  # tree spots, on the strip's final terrain
             from scipy.interpolate import LinearNDInterpolator
 
