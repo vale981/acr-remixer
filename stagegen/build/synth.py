@@ -638,7 +638,10 @@ class Bend:
         n = np.c_[-self.t[i, 1], self.t[i, 0]]
         s = self.s[i] + (d * self.t[i]).sum(1)
         lat = (d * n).sum(1)
-        dz = P[:, 2] - self.C[i, 2]
+        # (the route's height at s, not at its nearest 1 m sample: that stepped
+        # every metre on a grade, up to 5 cm at 10 %: ridges across the bent
+        # road a metre apart, seen in a drive as waves)
+        dz = P[:, 2] - np.interp(s, self.s, self.C[:, 2])
         inside = (s >= self.s_a) & (s <= self.s_b) & (np.abs(lat) <= lim)
         if inside.any():
             _, j = self.full.query(P[inside, :2])

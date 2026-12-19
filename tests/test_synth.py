@@ -236,6 +236,21 @@ def test_bend_maps_road_onto_the_generated_route():
     assert abs(P[0, 2] - 50.1) < 0.05
 
 
+def test_bend_keeps_a_graded_road_smooth():
+    from stagegen.build.synth import Bend
+
+    # a road rising 10 %: points on it, between the 1 m samples too, land on
+    # the flat new road at one height (rounding to the nearest sample's height
+    # made ridges every metre, 5 cm high)
+    s = np.arange(0, 501, 2.0)
+    src = np.c_[s, np.zeros_like(s), 0.1 * s]
+    new = np.c_[s, np.full_like(s, 1000.0), np.full_like(s, 50.0)]
+    b = Bend(src, s, 100.0, 300.0, new, 50.0, lim=10.0)
+    x = np.arange(150.0, 160.0, 0.1)
+    P, inside = b(np.c_[x, np.full_like(x, 1.5), 0.1 * x])
+    assert inside.all() and np.ptp(P[:, 2]) < 1e-6
+
+
 def test_bend_leaves_out_another_leg_of_the_source_road():
     from stagegen.build.synth import Bend
 
