@@ -138,6 +138,21 @@ def test_character_shapes_the_road_and_stats_show_it():
         Character.parse(alternate=1.5)
 
 
+def test_generated_road_turns_where_the_real_road_does():
+    from stagegen.build.synth import FOLLOW_K, generate_middle
+    from stagegen.geometry import curvature
+
+    # the real road: straight, a left corner (radius 60 m) at 400-500 m, straight
+    follow = np.zeros(1000)
+    follow[200:250] = 1 / 60.0
+    p0 = np.array([0.0, 0.0, 300.0])
+    for seed in (1, 2, 3):
+        P = generate_middle(p0, 0.0, 0.0, 2000, seed=seed, follow=follow)
+        k = curvature(P)
+        assert (k[205:245] > FOLLOW_K).all()  # a left corner there
+        assert (np.abs(k[300:]) > FOLLOW_K).any()  # elsewhere corners of its own
+
+
 def test_character_tag_in_the_stage_name():
     """Only a non-default character changes a generated stage's name and
     folder; the GUI's test pins the same tag (XFE3115C1)."""

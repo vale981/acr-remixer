@@ -167,6 +167,10 @@ ruts, edges and kerbs), bent onto them.
   ones the co-driver calls; default 1) and *jumps per km* (default 0). The
   build log shows what came out: corners per km and by severity, hairpins,
   straights, crests and jumps, climb and descent, the steepest grade.
+  The road's surface (ruts, verges) is the stage's own real road bent onto
+  the new one, so where the real road has a corner the generated one turns
+  the same way too (its radius varied): the character shapes the road in
+  between.
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a

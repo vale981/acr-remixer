@@ -294,6 +294,31 @@ def _curvature_plan(length: float, rng, mix: dict, ds: float, ch: Character | No
     return np.array(k_out[: int(length / ds)])
 
 
+FOLLOW_K = 1.0 / 250.0  # 1/m: a real road's curvature from which on it is a corner (radius 250 m)
+
+
+def _follow_corners(kap: np.ndarray, follow: np.ndarray, rng, ds: float) -> np.ndarray:
+    """kap with the corners of `follow` in it (see generate_middle): within a
+    real corner (|curvature| over FOLLOW_K, 15 m either side) the real
+    curvature times a factor drawn per corner, blended in over those 15 m."""
+    from scipy.ndimage import binary_dilation, gaussian_filter1d
+
+    n = len(kap)
+    f = np.zeros(n)
+    m = min(n, len(follow))
+    f[:m] = gaussian_filter1d(follow[:m], 3.0)  # (~6 m: its kinks smoothed)
+    corner = binary_dilation(np.abs(f) > FOLLOW_K, iterations=max(int(15.0 / ds), 1))
+    w = gaussian_filter1d(corner.astype(float), 15.0 / ds / 2)
+    w[corner] = np.maximum(w[corner], 0.999)  # fully the real corner within it
+    scale = np.ones(n)
+    idx = np.flatnonzero(corner)
+    if len(idx):
+        for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
+            scale[run[0] : run[-1] + 1] = 1.0 / rng.uniform(0.75, 1.3)  # radius x0.75-1.3
+    scale = gaussian_filter1d(scale, 15.0 / ds / 2)
+    return (1.0 - w) * kap + w * f * scale
+
+
 def generate_middle(
     p0: np.ndarray,
     heading0: float,
@@ -307,12 +332,20 @@ def generate_middle(
     tries: int = 200,
     notes: str | None = None,
     character: Character | None = None,
+    follow: np.ndarray | None = None,
 ) -> np.ndarray:
     """A generated road from p0 (3,) heading heading0 (rad, x axis = 0) and
     grade grade0: about `length` m of straights and corners (see
     _curvature_plan), its height a smooth, grade-limited profile ending at
     end_grade. Layouts that come within `clearance` m of themselves (or of
-    the points `avoid`) are rejected and drawn again. Returns (N, 3) every 2 m."""
+    the points `avoid`) are rejected and drawn again. Returns (N, 3) every 2 m.
+
+    follow: the curvature (1/m, every 2 m from the start) of the real road
+    that will be bent onto this one (its surface: ruts, verges, puddles).
+    Where it has a corner, the generated road turns the same way there, its
+    radius drawn 0.75-1.3 times the real one's: a real corner's ruts (they
+    cut across it) bent onto a generated straight crossed the road at an
+    angle, seen in a drive as waves."""
     from scipy.ndimage import gaussian_filter1d
     from scipy.spatial import cKDTree
 
@@ -323,6 +356,8 @@ def generate_middle(
     for k in range(1 if planned is not None else tries):
         rng = np.random.default_rng(seed * 1000 + k)
         kap = planned[0] if planned is not None else _curvature_plan(length, rng, mix, ds, ch)
+        if planned is None and follow is not None and len(follow):
+            kap = _follow_corners(kap, np.asarray(follow, np.float64), rng, ds)
         h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]
         xy = p0[:2] + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
         # long climbs and descents (~120 m smoothing) with crests and dips on

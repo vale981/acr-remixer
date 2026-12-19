@@ -221,7 +221,7 @@ def _out_dir(a) -> str:
     )
 
 
-def _synthetic_middle(a, best):
+def _synthetic_middle(a, best, src_points=None):
     """Start piece, a generated road of a.synthetic_middle m, finish piece:
     the finish piece's state gets a new rigid transform (turned about its
     entry and moved to the generated road's end), the layout is the three
@@ -249,6 +249,19 @@ def _synthetic_middle(a, best):
     h0, g0 = dir_at(A, True)
     h1, g1 = dir_at(B, False)
     mix = corner_mix(getattr(a, "corners", "") or "")
+    follow = None
+    if src_points is not None:
+        # the real road bent onto the generated one (the build's Bend): the
+        # host's from the start piece's end on, short of its finish piece
+        from .geometry import curvature
+
+        P_src = np.asarray(src_points, np.float64)
+        s_src = arclength(P_src)
+        k_src = curvature(P_src, s_src)
+        s_a = float(arclength(A)[-1])
+        s_b = float(s_src[-1]) - float(arclength(B)[-1]) - 5.0
+        s_f = np.arange(s_a, s_b, 2.0)
+        follow = np.interp(s_f, s_src, k_src) if len(s_f) else None
     mid = generate_middle(
         A[-1],
         h0,
@@ -260,6 +273,7 @@ def _synthetic_middle(a, best):
         end_grade=g1,
         notes=getattr(a, "pacenotes", "") or None,
         character=_character(a),
+        follow=follow,
     )
     print("generated road: " + stats_line(road_stats(mid)), flush=True)
     he, _ = dir_at(mid, True)
@@ -438,7 +452,7 @@ def _build_wp(a, paks: str) -> int:
     from .tiles import smooth_layout_points
 
     if getattr(a, "synthetic_middle", 0):
-        layout, shears = _synthetic_middle(a, best)
+        layout, shears = _synthetic_middle(a, best, st.points)
         regen = {}
     else:
         shears, smoothed = smooth_layout_points(best, cfg)
