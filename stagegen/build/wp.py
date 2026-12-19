@@ -232,6 +232,9 @@ BEND_LAT_M = 22.5
 # synthetic stages: the strip's terrain has run into the surrounding ground
 # (and its hillsides) by this far from the route
 SYNTH_BLEND_TO_M = 70.0
+# synthetic stages: trees without collision (part of the forest) are planted
+# only this far from the generated road and beyond (out of a car's reach)
+SYNTH_NOCOLL_M = 25.0
 # synthetic stages: the templates' terrain materials' mask tile size (their
 # own, e.g. 350 m, repeated the host's road across the generated ground).
 # Huge, the ground shows one corner of each mask; negative, the opposite
@@ -1546,14 +1549,25 @@ def build_wp_stage(
                 keep[idx] = True
                 rep.moved["instances bent onto the generated stretch"] += len(idx)
         if plant and layer == 0 and synth_slots["P"] is not None and (~keep).any():
-            # a generated stretch: trees that fit no piece go to its free slots
-            i0 = synth_slots["next"]
-            idx = np.flatnonzero(~keep)[: max(len(synth_slots["P"]) - i0, 0)]
+            # a generated stretch: trees that fit no piece go to its free spots;
+            # with collision ("near") the nearest free ones, without ("far")
+            # the farthest, never within SYNTH_NOCOLL_M of the road
+            i0, i1 = synth_slots["next"], synth_slots["back"]
+            if plant == "near":
+                sl = np.arange(i0, i1)
+            else:
+                sl = np.arange(i1 - 1, i0 - 1, -1)
+                sl = sl[synth_slots["d"][sl] > SYNTH_NOCOLL_M]
+            idx = np.flatnonzero(~keep)[: len(sl)]
             if len(idx):
-                NW[idx] = synth_slots["P"][i0 : i0 + len(idx)]
-                yaw[idx] = synth_slots["yaw"][i0 : i0 + len(idx)]
+                sl = sl[: len(idx)]
+                NW[idx] = synth_slots["P"][sl]
+                yaw[idx] = synth_slots["yaw"][sl]
                 keep[idx] = True
-                synth_slots["next"] = i0 + len(idx)
+                if plant == "near":
+                    synth_slots["next"] = i0 + len(idx)
+                else:
+                    synth_slots["back"] = i1 - len(idx)
         if keep.any():  # park hidden ones among the kept (tight bounds)
             if cov_tree_on[0]:
                 cov_trees.append(NW[keep].copy())  # for the coverage check (floating trees)
@@ -1723,7 +1737,18 @@ def build_wp_stage(
             Q = Q[ok_]
             zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
             zf = np.where(np.isfinite(zf), zf, H0(Q))
-            synth_slots = {"P": np.c_[Q, zf - 0.1], "yaw": rng_.uniform(-np.pi, np.pi, len(Q)), "next": 0}
+            # nearest the road first: trees with collision fill the list from
+            # the front, those without (part of the forest) from the back, and
+            # those only beyond SYNTH_NOCOLL_M (see place_trees)
+            o_ = np.argsort(d_all[ok_], kind="stable")
+            Q, zf = Q[o_], zf[o_]
+            synth_slots = {
+                "P": np.c_[Q, zf - 0.1],
+                "yaw": rng_.uniform(-np.pi, np.pi, len(Q)),
+                "d": d_all[ok_][o_],
+                "next": 0,
+                "back": len(Q),
+            }
             rep.checks.append(f"synthetic ground: {len(Q)} tree spots along the generated stretch")
         cands = []
         # every track tile of the host can be a template (each has its actor in
@@ -1811,6 +1836,10 @@ def build_wp_stage(
         n_moved = 0
         touched: set = set()
         ex = pk.exports
+        names_ = [str(n_) for n_ in pk.names]
+        # the collision profiles as FNames in a component's data
+        blockall_ref = struct.pack("<ii", names_.index("BlockAll"), 0) if "BlockAll" in names_ else None
+        nocoll_ref = struct.pack("<ii", names_.index("NoCollision"), 0) if "NoCollision" in names_ else None
         route = ws.route_cells.get(path)
         # foliage left out ("hide"): zero-scaled; unmoved it would float at the
         # original location in the void left by the moved tiles
@@ -2050,12 +2079,24 @@ def build_wp_stage(
                 label = next((v for k, v in TREE_LABELS.items() if own_name.startswith(k)), None)
                 # coverage check: real trees only (not distant stand-ins or ridge treelines)
                 cov_tree_on[0] = label is None and not own_name.startswith(("PCGGrass", "InstancedFoliage"))
+                # planted by a generated road: only trees with collision. Part of
+                # the forest has none: its components name NoCollision (some
+                # BlockAll too, elsewhere in their data); cars drove through
+                # the trees planted from them. In-game ray tests: the trees
+                # that stop the car are of components naming BlockAll only.
+                eb_ = pk.export_bytes(e)
+                coll_ = (
+                    blockall_ref is not None
+                    and blockall_ref in eb_
+                    and not (nocoll_ref is not None and nocoll_ref in eb_)
+                )
+                plant_ = ("near" if coll_ else "far") if own_name.startswith(PCG_FOREST) else False
                 try:
                     nb, st = move_hism(
-                        pk.export_bytes(e),
+                        eb_,
                         root,
-                        lambda W, source_yaw, layer=layer, own_name=own_name: place_trees(
-                            W, source_yaw, layer, plant=own_name.startswith(PCG_FOREST)
+                        lambda W, source_yaw, layer=layer, plant_=plant_: place_trees(
+                            W, source_yaw, layer, plant=plant_
                         ),
                     )
                 except Exception as ex_:  # layout not understood: hide instead
@@ -3359,6 +3400,13 @@ def build_wp_stage(
                 rep.baked_tris += len(sel)
     if n_bent_col:
         rep.checks.append(f"synthetic ground: {n_bent_col} props' collision bent onto the generated stretch")
+    if synth_slots["P"] is not None:
+        n_far = len(synth_slots["P"]) - synth_slots["back"]
+        rep.checks.append(
+            f"synthetic ground: tree spots planted: {synth_slots['next']} nearest the road with trees that have "
+            f"collision, {n_far} beyond {SYNTH_NOCOLL_M:.0f} m with trees that have none, "
+            f"{synth_slots['back'] - synth_slots['next']} of {len(synth_slots['P'])} left empty"
+        )
     rep.baked_meshes = len(out_meshes)
     rep.checks.append(
         f"service park: {n_sp} collision meshes kept in place"

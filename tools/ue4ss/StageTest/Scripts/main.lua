@@ -365,4 +365,35 @@ if launch_stage then
         return false
     end)
 end
+-- F3: what the view points at (a ray from the camera, 300 m): the actor and
+-- component hit on the visibility and the camera channel, and where. For
+-- questions like "which component gives that tree its collision?"
+local function probe()
+    local pc = FindFirstOf("PlayerController")
+    if not pc or not pc:IsValid() then return print("[StageTest] probe: no player controller\n") end
+    local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local kml = StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
+    local cm = pc.PlayerCameraManager
+    local a = cm:GetCameraLocation()
+    local f = kml:GetForwardVector(cm:GetCameraRotation())
+    local b = { X = a.X + f.X * 30000, Y = a.Y + f.Y * 30000, Z = a.Z + f.Z * 30000 }
+    local none = { R = 0, G = 0, B = 0, A = 0 }
+    for ch = 0, 1 do -- TraceTypeQuery1 visibility, 2 camera
+        local hit = {}
+        local ok = ksl:LineTraceSingle(pc.Pawn, a, b, ch, true, {}, 0, hit, true, none, none, 0.0)
+        if ok then
+            local act = hit.HitObjectHandle and hit.HitObjectHandle.ReferenceObject:Get()
+            local comp = hit.Component and hit.Component:Get()
+            print(string.format("[StageTest] probe ch%d: %s | %s | at %.0f %.0f %.0f\n", ch,
+                act and act:IsValid() and act:GetFullName() or "?", comp and comp:IsValid() and comp:GetFullName() or "?",
+                hit.Location.X, hit.Location.Y, hit.Location.Z))
+        else
+            print(string.format("[StageTest] probe ch%d: nothing\n", ch))
+        end
+    end
+end
+RegisterKeyBind(Key.F3, function() ExecuteInGameThread(function()
+    local ok, err = pcall(probe)
+    if not ok then print("[StageTest] probe: " .. tostring(err) .. "\n") end
+end) end)
 print("[StageTest] loaded\n")
