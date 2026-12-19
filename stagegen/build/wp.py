@@ -1746,7 +1746,21 @@ def build_wp_stage(
                 x for x in fs.index if gen_ in x and x.rsplit("/", 1)[-1].startswith(stem_) and x.endswith(".uasset")
             ]
             road_p = next((x for x in ps_ if "_Road_" in x), None)
-            terr_p = next((x for x in ps_ if "_Terrain_" in x), None)
+            # not a terrain mesh with a section of the engine's checker
+            # material: the strip's triangles fill the index buffer from the
+            # start and ran on into it (a fine grid on the grass slopes,
+            # seen in a drive; Hafren South 0405 Terrain_0)
+            terr_p = next(
+                (
+                    x
+                    for x in ps_
+                    if "_Terrain_" in x
+                    and not any(
+                        str(i).endswith("/WorldGridMaterial") for i in Package(fs.read(x)).imported_package_names()
+                    )
+                ),
+                None,
+            )
             if not road_p or not terr_p:
                 continue
             caps_ = []
