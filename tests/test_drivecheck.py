@@ -99,6 +99,15 @@ def test_surface_runs_name_the_material_and_mesh():
     assert [(m, a) for _, _, m, a in rep.surfaces] == [("PM_SurfaceGravelHard", "Track0101")]
 
 
+def test_road_high_over_the_route_line_is_not_a_pit():
+    # the road rises 3 m over the route line (a bump before a join) with the
+    # filler ground 8 m below: the check finds the road, not an 8 m pit
+    hump = lambda x: slope(x) + 3.0 * np.sin(np.pi * np.clip((x - 120) / 60, 0, 1)) ** 2  # noqa: E731
+    rep = _check([_strip(-5, 305, hump, step=0.25), _strip(-5, 305, lambda x: slope(x) - 8.0, mat=GRASS)])
+    assert not rep.holes and not rep.off_road
+    assert 2.9 <= rep.route_above <= 3.1
+
+
 def test_props_above_the_road_are_not_ground():
     # a bale 2 m over the road is above the probe window: the road stays the surface
     road = _strip(-5, 305, slope)

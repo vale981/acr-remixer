@@ -220,6 +220,7 @@ def drive_check(
     road_ref_m: float = 100.0,
     min_off_road: float = 2.0,
     pit_window: float = 10.0,
+    far_above: float = 5.0,
 ) -> DriveReport:
     """Probe the collision along `route` ((N, 3) world metres, the route
     line). The road material is the one most often under the route line in
@@ -233,7 +234,18 @@ def drive_check(
     lats = (0.0, *wheels)
     Z, M, F = {}, {}, {}
     for lat in lats:
-        Z[lat], tri = probe(col, P[:, :2] + n * lat, P[:, 2])
+        Q = P[:, :2] + n * lat
+        Z[lat], tri = probe(col, Q, P[:, 2])
+        # where the road itself lies more than 1.5 m over the route line, the
+        # probe falls through to the ground far below (a false pit): look
+        # higher there and keep the surface nearer the route line
+        far = ~np.isfinite(Z[lat]) | (P[:, 2] - Z[lat] > hole_depth)
+        if far.any():
+            z2, t2 = probe(col, Q[far], P[far, 2], above=far_above)
+            with np.errstate(invalid="ignore"):
+                nearer = np.isfinite(z2) & ~(np.abs(z2 - P[far, 2]) >= np.abs(Z[lat][far] - P[far, 2]))
+            idx = np.flatnonzero(far)[nearer]
+            Z[lat][idx], tri[idx] = z2[nearer], t2[nearer]
         M[lat] = np.where(tri >= 0, col.mesh[np.maximum(tri, 0)], -1)
         F[lat] = (tri >= 0) & (col.up[np.maximum(tri, 0)] < 0)
 
