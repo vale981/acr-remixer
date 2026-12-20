@@ -384,10 +384,14 @@ Estimate: weeks after a successful feasibility test.
   its masks. Bent tiles' terrain meshes are emptied (their position masks
   went wrong), so the strip's terrain shows there: the lay-by's flat shape
   (it copies the real cross-section) in the templates' uniform grass
-  material, without grass instances. Ideas: give the strip's road part the
-  width of the real road surface including such aprons (the cross-section
-  knows the road's physical material); or flatten the cross-section's
-  aprons into ordinary verge slopes.
+  material, without grass instances. Tried (2026-12-20): showing the
+  strip's own road (as wide as the real road surface, aprons included)
+  where the bent road leaves it open: a patchwork of coarse triangles in
+  gravel and grass with jagged edges (its material's masks mix them by
+  position), worse; reverted. Other ideas: flatten the cross-section's
+  aprons into ordinary verge slopes (grass instances then fit too); or keep
+  the bent tiles' terrain meshes within a few metres of the road (their
+  gravel), with the mask position fixed some other way.
   (StageTest rays work only near the car: physics loads around it.)
 - **Generated stages and tree collision:** part of the PCG forest has no
   collision (components naming NoCollision); trees planted within 25 m of a
