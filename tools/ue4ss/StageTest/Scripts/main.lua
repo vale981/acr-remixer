@@ -387,6 +387,19 @@ local function probe()
             print(string.format("[StageTest] probe ch%d: %s | %s | at %.0f %.0f %.0f\n", ch,
                 act and act:IsValid() and act:GetFullName() or "?", comp and comp:IsValid() and comp:GetFullName() or "?",
                 hit.Location.X, hit.Location.Y, hit.Location.Z))
+            -- a visibility hit says nothing about the car: log the physics side
+            -- (ECollisionEnabled: 0 none, 1 query only, 2 physics only, 3 both;
+            -- the response to the hitting component's own object type and to
+            -- PhysicsBody (5) and Vehicle (6): 0 ignore, 1 overlap, 2 block)
+            if comp and comp:IsValid() then
+                local ok2, txt = pcall(function()
+                    return string.format("enabled %s, object type %s, PhysicsBody %s, Vehicle %s, profile %s",
+                        tostring(comp:GetCollisionEnabled()), tostring(comp:GetCollisionObjectType()),
+                        tostring(comp:GetCollisionResponseToChannel(5)), tostring(comp:GetCollisionResponseToChannel(6)),
+                        comp:GetCollisionProfileName():ToString())
+                end)
+                print("[StageTest] probe ch" .. ch .. " collision: " .. (ok2 and txt or tostring(txt)) .. "\n")
+            end
         else
             print(string.format("[StageTest] probe ch%d: nothing\n", ch))
         end
