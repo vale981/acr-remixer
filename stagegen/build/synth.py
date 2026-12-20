@@ -1035,12 +1035,21 @@ def road_strip(
             w_ = np.clip((np.abs(x) - blend_from) / max(b_to - blend_from, 1e-6), 0.0, 1.0)
             return w_ * w_ * (3 - 2 * w_)
 
-        # by each column's own offset, not the squeezed one: on the inside of
-        # tight corners the offsets end ~20 m out, and blended by those the
-        # strip's edge kept the real bank's height, metres above the ground
-        # beside it (steps of 1-11 m, seen as holes; the car drove under them)
+        # squeezed rows (on the inside of tight corners the offsets end ~20 m
+        # out): blended by their offsets the strip's edge kept the real bank's
+        # height, metres above the ground beside it (steps of 1-11 m, seen as
+        # holes; the car drove under them). Their outermost 8 m now run into
+        # the ground as far as the column's own offset says; nearer the road
+        # they keep the real cross-section, which the bent road shows there
+        # (blending all of a squeezed row tore the bent road's verges open)
         w_act = blend(L)
-        w = np.maximum(w_act, blend(np.broadcast_to(lat[None, :], L.shape)))
+        edge = np.where(
+            L > 0,
+            np.max(np.where(L > 0, L, 0.0), axis=1, keepdims=True),
+            np.max(np.where(L < 0, -L, 0.0), axis=1, keepdims=True),
+        )
+        r = np.clip((np.abs(L) - (edge - 8.0)) / 8.0, 0.0, 1.0)
+        w = np.maximum(w_act, r * r * (3 - 2 * r) * blend(np.broadcast_to(lat[None, :], L.shape)))
         squeeze = w - w_act
         G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
         Z = (1 - w) * Z + w * G

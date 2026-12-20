@@ -2997,12 +2997,15 @@ def build_wp_stage(
                     f"SYNTHETIC BENT ROAD ASTRAY: {len(w_)} vertices >20 m above or >60 m from the route "
                     f"(e.g. {cz_[w_[0]].round(0).tolist()}, {d_r[w_[0]]:.0f} m off)"
                 )
-        n_under = 0
+        n_under = n_over = 0
         for st_ in synth_strips:
             V_u = st_.terrain_v.copy()
             near_ = st_.terrain_vlat <= BEND_LAT_M + 2.0
             ov_ = surface_over(T_road_b, V_u[near_])
-            lift_ = np.isfinite(ov_) & (ov_ > -0.3)
+            # (more than 1 m over the bent road the strip shows instead: pulled
+            # under it, its vertices tore holes into the ground around)
+            n_over += int((np.isfinite(ov_) & (ov_ > 1.0)).sum())
+            lift_ = np.isfinite(ov_) & (ov_ > -0.3) & (ov_ <= 1.0)
             idx_ = np.flatnonzero(near_)[lift_]
             V_u[idx_, 2] -= ov_[lift_] + 0.3
             n_under += len(idx_)
@@ -3010,7 +3013,7 @@ def build_wp_stage(
         if len(T_road_b):
             rep.checks.append(
                 f"synthetic ground: {n_under} strip terrain vertices kept 30 cm under the bent road "
-                f"({len(T_road_b)} triangles)"
+                f"({len(T_road_b)} triangles), {n_over} more than 1 m over it left showing"
             )
         for key_, (road_p, terr_p, (r0, r1)) in synth_fill.items():
             s0, s1 = r0 * 2.0, r1 * 2.0  # LOD0 rows are 2 m apart
