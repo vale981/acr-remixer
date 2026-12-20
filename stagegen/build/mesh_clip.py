@@ -77,7 +77,11 @@ def find_lods(b: bytes) -> list[Lod]:
             and (not pos or n <= pos[-1][1])
         ):
             pos.append((i + 16, n))
-            i += 16 + 12 * n
+            # the next LOD only after this one's tangents, UVs and colours:
+            # with 5 UV channels (Monte Carlo) they held a run that read as a
+            # 30-vertex LOD, which hid the real smaller LODs and cut the first
+            # one's index buffers off (Sisteron's tile 1711 road)
+            i = max(i + 16 + 12 * n, _vertex_end(b, i + 16, n))
             continue
         i += 1
     lods = []
