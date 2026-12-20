@@ -2863,23 +2863,24 @@ def build_wp_stage(
         from .mesh_fill import fill_payload, strip_geom
         from .synth import coarse, road_strip, sub_mesh
 
-        from .synth import ground_field, ground_tiles
+        from .synth import grid_surface, ground_field, ground_tiles, strip_inside
 
         # the generated ground field (the hidden filler lies 4 m below it)
         synth_H = ground_field(new_cl)
+        H_tiles = grid_surface(new_cl, synth_H)  # what the ground tiles show: the strip's edge meets it
         synth_strips = [
             road_strip(
                 new_cl,
                 half_road=synth_bend["half"],
                 reach=150.0,
                 step=2.0 * 2**k_,
-                ground=synth_H,
+                ground=H_tiles,
                 blend_to=SYNTH_BLEND_TO_M,
                 section=synth_bend["section"],
             )
             for k_ in range(3)
         ]
-        g_final = ground_tiles(new_cl, synth_H)
+        g_final = ground_tiles(new_cl, synth_H, inside=strip_inside(synth_strips[0]))
         synth_ground = {k_: (r_, t_, g_final[i_]) for k_, (r_, t_, i_) in synth_ground.items()}
         # every other mesh of a template tile (some tiles have several road and
         # terrain meshes) shows nothing: its actor stands at the origin, so its
@@ -3139,6 +3140,7 @@ def build_wp_stage(
         strip = synth_strips[0]  # the visible strip's finest level: the car drives on what is shown
         parts_ = [(road_m, strip.road_v, strip.road_t), (terr_m, strip.terrain_v, strip.terrain_t)]
         parts_ += [(terr_m, V_g, T_g) for _r, _t, (V_g, T_g, _uv) in synth_ground.values()]  # off the road too
+        n_folded = 0
         for ref, V, T in parts_:
             if ref is None:
                 continue
@@ -3147,6 +3149,7 @@ def build_wp_stage(
                 A[:, 2, 0] - A[:, 0, 0]
             ) > 0
             T = T[up]  # folded triangles (tight corners) left out
+            n_folded += int((~up).sum())
             # baked collision winding: as the level's own meshes (engine frame:
             # y/z swapped, which mirrors, so the order is reversed)
             out_meshes.append(
@@ -3166,6 +3169,8 @@ def build_wp_stage(
             f"synthetic ground: road {len(strip.road_t)} and terrain {len(strip.terrain_t)} triangles along the route "
             f"(the level's track tiles and backdrop give no collision)"
         )
+        if n_folded:  # each one a hole in the collision: the car drops to the ground below
+            rep.checks.append(f"SYNTHETIC GROUND: {n_folded} folded triangles left out of the collision (holes)")
     n_bent_col = 0  # props' collision bent onto a generated stretch
     for m_src, m in src_meshes:
         if cfg.synthetic_ground and re.search(rb"Track\d{4}|Terrain\d{4}", m.soft_sub):

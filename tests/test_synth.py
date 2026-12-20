@@ -43,6 +43,43 @@ def test_strip_runs_past_both_ends():
     assert x.min() < cl[0, 0] - 35 and x.max() > cl[-1, 0] + 30
 
 
+def test_quick_tight_corners_do_not_fold_the_terrain():
+    """Right-handers of ~30 m radius one after the other (as on the generated
+    Hafren South road at 460-520 m): the terrain on their inside, out to the
+    build's 150 m, must not fold (folded triangles are left out of the
+    collision: holes the car fell through)."""
+    ds = 2.0
+    k = np.zeros(400)
+    for a in (60, 115):  # two corners: 10 m ramps in, 30 m at R 30, 10 m out
+        k[a : a + 5] = np.linspace(0, -1 / 30, 5)
+        k[a + 5 : a + 20] = -1 / 30
+        k[a + 20 : a + 25] = np.linspace(-1 / 30, 0, 5)
+    k[85:95] = np.linspace(0, 1 / 60, 10)  # and a left kink between them
+    h = np.r_[0.0, np.cumsum(k[:-1] * ds)]
+    xy = np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
+    cl = np.c_[xy, np.full(len(xy), 100.0)]
+    st = road_strip(cl, half_road=4.0, reach=150.0, blend_to=70.0)
+    assert flipped(st.road_v, st.road_t) == 0
+    assert flipped(st.terrain_v, st.terrain_t) == 0
+
+
+def test_ground_grid_sinks_only_inside_the_strip():
+    from stagegen.build.synth import ground_tiles, strip_inside
+
+    s = np.linspace(0, 1000, 501)
+    cl = np.c_[s, np.zeros_like(s), np.full_like(s, 100.0)]
+    st = road_strip(cl, reach=60.0, extend=0)
+    inside = strip_inside(st)
+    m = inside(np.array([[500.0, 10.0], [500.0, -50.0], [500.0, 90.0]]))
+    assert 45 < m[0] < 55 and 5 < m[1] < 15 and m[2] < 0
+    flat = lambda xy: np.full(len(xy), 100.0)  # noqa: E731
+    for V, _T, _uv in ground_tiles(cl, flat, margin=200.0, inside=inside):
+        d = np.abs(V[:, 1])
+        mid = (V[:, 0] > 50) & (V[:, 0] < 950)
+        assert np.allclose(V[mid & (d >= 60), 2], 100.0)  # outside the strip: not sunk
+        assert (V[mid & (d < 10), 2] < 99.0).all()  # well inside: sunk
+
+
 def test_tight_corner_does_not_fold_the_road():
     th = np.linspace(0, np.pi, 80)
     hair = np.c_[15 * np.cos(th), 15 * np.sin(th), np.zeros(80)]  # R = 15 m

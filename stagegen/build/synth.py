@@ -539,13 +539,87 @@ def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp
     return H
 
 
+def strip_inside(strip: Strip, cell: float = 5.0):
+    """How far points lie inside a road strip (road and terrain; m, <= 0
+    outside): xy (N, 2) -> (N,), from its triangles rasterised every `cell` m (its
+    outline is ragged: on the inside of tight corners and where the route
+    comes back near itself it reaches out only ~20-60 m, elsewhere 150 m,
+    changing within a few metres along the road)."""
+    from scipy.ndimage import distance_transform_edt
+
+    from .drivecheck import Collision, probe
+
+    A = np.concatenate(
+        [
+            np.asarray(V, np.float64)[np.asarray(T, np.int64)]
+            for V, T in ((strip.road_v, strip.road_t), (strip.terrain_v, strip.terrain_t))
+        ]
+    )
+    V = A.reshape(-1, 3)
+    col = Collision(A, np.zeros(len(A), int), np.ones(len(A)), [""], [""])
+    lo = V[:, :2].min(0) - 2 * cell
+    shape = np.ceil((V[:, :2].max(0) + 2 * cell - lo) / cell).astype(int) + 1
+    gx, gy = np.meshgrid(*(lo[k] + np.arange(shape[k]) * cell for k in range(2)), indexing="ij")
+    Q = np.c_[gx.ravel(), gy.ravel()]
+    z, _ = probe(col, Q, np.full(len(Q), 1e6), above=0.0)
+    mask = np.isfinite(z).reshape(shape)
+    depth = distance_transform_edt(mask) * cell - 0.5 * cell  # cell centres: half a cell to the edge
+
+    def inside(xy):
+        xy = np.atleast_2d(np.asarray(xy, np.float64))[:, :2]
+        ij = np.round((xy - lo) / cell).astype(int)
+        ok = (ij >= 0).all(1) & (ij[:, 0] < shape[0]) & (ij[:, 1] < shape[1])
+        out = np.full(len(xy), -cell)
+        out[ok] = depth[ij[ok, 0], ij[ok, 1]]
+        return out
+
+    return inside
+
+
+def grid_surface(cl: np.ndarray, H, margin: float = 2500.0, spacing: float = 30.0):
+    """H as the ground tiles show it (ground_tiles with the same cl, margin
+    and spacing, before the sink): sampled on their grid and linear on their
+    triangles. The road strip's edge blends into this, so it meets the tiles
+    exactly (into H itself it missed them by up to metres: the relief
+    changes within one 30 m grid cell)."""
+    R = resample(np.asarray(cl, np.float64), 10.0)
+    lo = R[:, :2].min(0) - margin
+
+    def surface(xy):
+        xy = np.atleast_2d(np.asarray(xy, np.float64))[:, :2]
+        g = (xy - lo) / spacing
+        a = np.floor(g)
+        u, v = (g - a).T
+        p00 = lo + a * spacing
+        z00, z10, z01, z11 = (H(p00 + np.array(o) * spacing) for o in ((0, 0), (1, 0), (0, 1), (1, 1)))
+        # the tiles' triangles: (a, b), (a+1, b), (a, b+1) and the other half
+        low = u + v <= 1.0
+        return np.where(
+            low,
+            z00 + u * (z10 - z00) + v * (z01 - z00),
+            z11 + (1 - u) * (z01 - z11) + (1 - v) * (z10 - z11),
+        )
+
+    return surface
+
+
 def ground_tiles(
-    cl: np.ndarray, H, margin: float = 2500.0, spacing: float = 30.0, n_side: int = 70, sink_m: float = 150.0
+    cl: np.ndarray,
+    H,
+    margin: float = 2500.0,
+    spacing: float = 30.0,
+    n_side: int = 70,
+    sink_m: float = 150.0,
+    inside=None,
 ):
     """The surrounding ground as square grid tiles (n_side x n_side vertices,
     `spacing` apart) over the route's surroundings: [(V (N, 3), T (M, 3), uv)].
     Under the road's own strip (within sink_m of the route) the grid sinks
-    by up to 3 m, so it never shows through the strip's terrain."""
+    by up to 3 m, so it never shows through the strip's terrain. inside(xy)
+    -> m inside the strip (strip_inside): the grid sinks only that far
+    inside it, fully 1.5 grid spacings in (a grid triangle reaching out of
+    the strip must not dip under its edge: steps of up to 3 m that looked
+    like holes beside the road)."""
     from scipy.spatial import cKDTree
 
     R = resample(np.asarray(cl, np.float64), 10.0)
@@ -568,6 +642,8 @@ def ground_tiles(
             Z = H(XY)
             d, _ = tree.query(XY)
             s = np.clip(1.0 - d / sink_m, 0.0, 1.0)
+            if inside is not None:
+                s = np.minimum(s, np.clip(inside(XY) / (1.5 * spacing), 0.0, 1.0))
             Z = Z - 3.0 * s * s * (3 - 2 * s)
             tiles.append((np.c_[XY, Z], T.copy(), XY / TERRAIN_UV_M))
     return tiles
@@ -816,14 +892,26 @@ def profile(half_road: float, reach: float):
     return lat, dz
 
 
-def _turn_radius(P: np.ndarray) -> np.ndarray:
-    """Signed radius (m, + = turning left) along a polyline (large where straight)."""
-    t = np.gradient(P[:, :2], axis=0)
-    ds = np.maximum(np.linalg.norm(t, axis=1), 1e-9)
-    h = np.unwrap(np.arctan2(t[:, 1], t[:, 0]))
-    k = np.gradient(h) / ds
-    k = np.convolve(k, np.ones(5) / 5, mode="same")
-    return 1.0 / np.where(np.abs(k) < 1e-5, 1e-5 * np.sign(k + 1e-12), k)
+def _fold_radii(C: np.ndarray, n: np.ndarray, window: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    """Per cross-section row, how far its offsets may reach on the left and
+    on the right (m) before they cross a neighbouring row's: two rows' offset
+    lines meet at ds / dtheta on the inside of the turn between them. Read
+    from the rows' own normals, the tightest within `window` rows either side
+    (a smoothed curvature ran larger where corners tighten quickly: 30 m
+    corners one after the other folded the terrain on their inside into
+    holes, which the collision left out)."""
+    from scipy.ndimage import maximum_filter1d
+
+    th = np.unwrap(np.arctan2(n[:, 1], n[:, 0]))
+    ds = np.maximum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1), 1e-9)
+    k = np.diff(th) / ds  # per pair of rows (1/m, + = turning left)
+    if not len(k):
+        return np.full(len(C), 1e5), np.full(len(C), 1e5)
+    k = np.r_[k, k[-1]]  # row i: pairs i (and, by the window, i - 1)
+    size = 2 * window + 1
+    k_left = maximum_filter1d(np.maximum(k, 0.0), size, mode="nearest")
+    k_right = maximum_filter1d(np.maximum(-k, 0.0), size, mode="nearest")
+    return 1.0 / np.maximum(k_left, 1e-5), 1.0 / np.maximum(k_right, 1e-5)
 
 
 def _keep_to_own_stretch(C, n, L, half_road, reach, step):
@@ -902,12 +990,13 @@ def road_strip(
     else:
         hw_rows = np.full(len(C), half_road)
     lat, dz = profile(half_road, reach)
-    R = _turn_radius(C)
-    # inside of a corner: offsets beyond the road shrink to <= 0.7 R (no folding)
+    r_left, r_right = _fold_radii(C, n)
+    # inside of a corner: offsets beyond the road shrink to <= 0.7 of where
+    # neighbouring rows' offsets would cross (no folding)
     L = np.repeat(lat[None, :], len(C), axis=0)
-    inside = np.sign(L) == np.sign(R)[:, None]
-    lim = np.maximum(0.7 * np.abs(R)[:, None], half_road + 2.5)
-    over = inside & (np.abs(L) > half_road + 2.0)
+    r_side = np.where(L > 0, r_left[:, None], r_right[:, None])
+    lim = np.maximum(0.7 * r_side, half_road + 2.5)
+    over = np.abs(L) > half_road + 2.0  # (on the outside lim lies beyond reach: unchanged)
     L = np.where(
         over,
         np.sign(L)
@@ -938,10 +1027,21 @@ def road_strip(
     # another stretch must not squeeze the bank's rise into a wall)
     lat_s = np.sort(lat)
     Z = C[:, None, 2] + np.interp(L, lat_s, dz[np.argsort(lat)]) + noise
+    squeeze = np.zeros(L.shape)  # how much of the ground blend a squeezed row adds (0: none)
     if ground is not None:  # beyond blend_from the terrain runs into the surrounding ground (by blend_to)
         b_to = reach if blend_to is None else blend_to
-        w = np.clip((np.abs(L) - blend_from) / max(b_to - blend_from, 1e-6), 0.0, 1.0)
-        w = w * w * (3 - 2 * w)
+
+        def blend(x):
+            w_ = np.clip((np.abs(x) - blend_from) / max(b_to - blend_from, 1e-6), 0.0, 1.0)
+            return w_ * w_ * (3 - 2 * w_)
+
+        # by each column's own offset, not the squeezed one: on the inside of
+        # tight corners the offsets end ~20 m out, and blended by those the
+        # strip's edge kept the real bank's height, metres above the ground
+        # beside it (steps of 1-11 m, seen as holes; the car drove under them)
+        w_act = blend(L)
+        w = np.maximum(w_act, blend(np.broadcast_to(lat[None, :], L.shape)))
+        squeeze = w - w_act
         G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
         Z = (1 - w) * Z + w * G
     if section is not None:  # the real cross-section near the road
@@ -975,6 +1075,7 @@ def road_strip(
         cover = np.clip((den - 0.5) / 0.4, 0.0, 1.0)
         w = np.clip((section_lat[1] - np.abs(Lw)) / max(section_lat[1] - section_lat[0], 1e-6), 0.0, 1.0)
         w = w * w * (3 - 2 * w) * cover * cover * (3 - 2 * cover)
+        w = w * (1.0 - squeeze)  # squeezed rows: the real section gives way to the ground at the edge too
         Z = (1 - w) * Z + w * (C[:, None, 2] + Ds)
     V = np.c_[P.reshape(-1, 2), Z.reshape(-1)]
     cols = len(lat)
