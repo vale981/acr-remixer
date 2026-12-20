@@ -1540,6 +1540,9 @@ def build_wp_stage(
         return keep, NW, yaw
 
     forest_nobox = [0]
+    # actor -> [(W, NW, yaw, keep)] of its moved instances: the baked
+    # collision shapes (tree trunks) go with them
+    shape_moves: dict = {}
     giant_split: list = []  # giant meshes carrying the route: (package path, component, mesh path)
     # synthetic ground: the generated strip at three detail levels (one per
     # mesh LOD) and the host's own track tiles as templates for its visible
@@ -2053,14 +2056,15 @@ def build_wp_stage(
                     and not (nocoll_ref is not None and nocoll_ref in eb_)
                 )
                 plant_ = ("near" if coll_ else "far") if own_name.startswith(PCG_FOREST) else False
+
+                def place_(W, source_yaw, layer=layer, plant_=plant_, own_name=own_name):
+                    keep_, NW_, yaw_ = place_trees(W, source_yaw, layer, plant=plant_)
+                    if layer == 0:  # the baked collision shapes (trunks) follow (copies have none)
+                        shape_moves.setdefault(own_name, []).append((W.copy(), NW_.copy(), yaw_.copy(), keep_.copy()))
+                    return keep_, NW_, yaw_
+
                 try:
-                    nb, st = move_hism(
-                        eb_,
-                        root,
-                        lambda W, source_yaw, layer=layer, plant_=plant_: place_trees(
-                            W, source_yaw, layer, plant=plant_
-                        ),
-                    )
+                    nb, st = move_hism(eb_, root, place_)
                 except Exception as ex_:  # layout not understood: hide instead
                     nb, _ = hide_instances(pk.export_bytes(e))
                     rep.checks.append(f"forest {e.name}: hidden ({ex_})")
@@ -3409,6 +3413,16 @@ def build_wp_stage(
                     f"seam pieces {a}/{b_}: {int(big.sum())} spots with height step >3 m "
                     f"(max {np.abs(dz).max():.0f} m, {np.median(ds):.0f} m from the road)"
                 )
+    # the trees' collision: capsules in the baked shapes, one per tree, at the
+    # original spots (left there, moved trees had none and hidden ones stood
+    # as invisible posts)
+    if shape_moves:
+        mv_ = {a: tuple(np.concatenate(x) for x in zip(*v)) for a, v in shape_moves.items()}
+        bf.mid, st_ = W.move_shapes(bf.mid, mv_)
+        rep.checks.append(
+            f"baked shapes (tree trunks): {st_['moved']} moved with their trees, {st_['parked']} of hidden "
+            f"trees parked underground, {st_['unmatched']} without an instance left in place"
+        )
     new_pkgs[ws.baked] = rewrite_package(bpk, {0: W.baked_payload_full(bf, out_meshes)})
 
     # ---- pacenotes

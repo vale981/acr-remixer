@@ -242,6 +242,79 @@ def _skip_shapes(r: Reader):
                 raise ValueError(f"unknown shape entry field {f}")
 
 
+def shape_centers(mid: bytes) -> list[tuple[str, list[int]]]:
+    """The shape entries of a BakedFull.mid: [(source actor (the soft path's
+    last part), [byte offset of each shape's centre (3 doubles, cm)])]."""
+    r = Reader(mid, 0)
+    out = []
+    for _ in range(r.u32()):
+        actor, offs = "", []
+        for f in r.header():
+            if f == 3:
+                r.i32()
+            elif f in (0, 1, 2):
+                sch = SHAPE_SCHEMAS[f]
+                for _ in range(r.u32()):
+                    for g in r.header():
+                        if g not in sch:
+                            raise ValueError(f"unknown collision shape field {f}.{g}")
+                        if g == 0:
+                            offs.append(r.p)
+                        r.p += sch[g]
+            elif f == 4:
+                r.p += 16
+                n_ = r.i32()
+                actor = mid[r.p : r.p + n_].decode("latin-1").rstrip("\x00").rsplit(".", 1)[-1]
+                r.p += n_
+            else:
+                raise ValueError(f"unknown shape entry field {f}")
+        out.append((actor, offs))
+    return out
+
+
+def move_shapes(mid: bytes, moves: dict, tol: float = 1.5, park_m: float = 2000.0) -> tuple[bytes, dict]:
+    """Move the baked collision shapes of instanced meshes with their
+    instances. The car collides with these shapes, not with the meshes: the
+    forest's trees are capsules here, one per tree, named after the actor
+    that owns the instances.
+
+    moves: actor -> (W (N,3), NW (N,3), yaw (N,), keep (N,)): each instance's
+    old and new world position (m), its turn about the vertical (rad) and
+    whether it is kept. A shape belongs to the instance under its centre
+    (within tol m); it moves with it (its offset from the instance turned
+    with it; its own orientation stays: trunks stand nearly upright), or is
+    parked park_m m underground when that is hidden. Entries are patched in place (other
+    lists index them). Returns (mid, {"moved", "parked", "unmatched"})."""
+    from scipy.spatial import cKDTree
+
+    out = bytearray(mid)
+    st = {"moved": 0, "parked": 0, "unmatched": 0}
+    trees = {}
+    for actor, offs in shape_centers(mid):
+        mv = moves.get(actor)
+        if mv is None or not offs:
+            continue
+        W, NW, yaw, keep = mv
+        if actor not in trees:
+            trees[actor] = cKDTree(W[:, :2])
+        C = np.array([struct.unpack_from("<3d", mid, o) for o in offs]) / 100
+        d, i = trees[actor].query(C[:, :2])
+        for o, c, dd, ii in zip(offs, C, d, i):
+            if dd > tol:
+                st["unmatched"] += 1
+                continue
+            if keep[ii]:
+                cy, sy = np.cos(yaw[ii]), np.sin(yaw[ii])
+                v = c - W[ii]
+                c_new = NW[ii] + np.array([cy * v[0] - sy * v[1], sy * v[0] + cy * v[1], v[2]])
+                st["moved"] += 1
+            else:
+                c_new = c - np.array([0.0, 0.0, park_m])
+                st["parked"] += 1
+            struct.pack_into("<3d", out, o, *(c_new * 100))
+    return bytes(out), st
+
+
 def _read_list(r: Reader):
     groups = []
     for _ in range(r.i32()):
