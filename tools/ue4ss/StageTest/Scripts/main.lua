@@ -392,6 +392,42 @@ local function probe()
         end
     end
 end
+-- ../rays.txt ("label x1 y1 z1 x2 y2 z2", Unreal cm), once the player has a
+-- pawn: each ray traced (visibility channel), "[StageTest] ray <label>: <component>
+-- at <z>" logged, then the file removed. Offline checks of what blocks where
+-- (do the trees planted by a generated road have collision?)
+local RAYS = here .. "../rays.txt"
+local function trace_rays()
+    local f = io.open(RAYS, "r")
+    if not f then return end
+    local lines = {}
+    for line in f:lines() do lines[#lines + 1] = line end
+    f:close()
+    local pc = FindFirstOf("PlayerController")
+    if not pc or not pc:IsValid() or not pc.Pawn or not pc.Pawn:IsValid() then return end
+    os.remove(RAYS)
+    local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local none = { R = 0, G = 0, B = 0, A = 0 }
+    for _, line in ipairs(lines) do
+        local lab, x1, y1, z1, x2, y2, z2 = line:match("(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+        if lab then
+            local hit = {}
+            local ok = ksl:LineTraceSingle(pc.Pawn, { X = tonumber(x1), Y = tonumber(y1), Z = tonumber(z1) },
+                { X = tonumber(x2), Y = tonumber(y2), Z = tonumber(z2) }, 0, true, {}, 0, hit, true, none, none, 0.0)
+            local comp = ok and hit.Component and hit.Component:Get()
+            print(string.format("[StageTest] ray %s: %s at %.0f\n", lab,
+                ok and (comp and comp:IsValid() and comp:GetFName():ToString() or "?") or "nothing",
+                ok and hit.Location.Z or 0))
+        end
+    end
+end
+LoopAsync(3000, function()
+    ExecuteInGameThread(function()
+        local ok, err = pcall(trace_rays)
+        if not ok then print("[StageTest] rays: " .. tostring(err) .. "\n") end
+    end)
+    return false
+end)
 RegisterKeyBind(Key.F3, function() ExecuteInGameThread(function()
     local ok, err = pcall(probe)
     if not ok then print("[StageTest] probe: " .. tostring(err) .. "\n") end
