@@ -368,7 +368,25 @@ Estimate: weeks after a successful feasibility test.
 - **Leftover road strip near the start** (Hafren South practice loop, about
   0.7 km): a flat strip like a road through the forest beside the stage, with
   a jagged clipped edge and parked cars on it; probably part of another
-  stretch of the original road inside a tile of the piece.
+  stretch of the original road inside a tile of the piece. Not found in the
+  2026-12-19 build: side views along the first 1.2 km, the skipped original
+  road (60-160 m beside the new one) and its road stubs at the joins (cut to
+  15 m: only ~300 of the ~30,000 road triangles over 15 m from the route
+  went, the rest is the road's own wide parts). Needs a position or a
+  screenshot.
+- **Generated stages: grassless verges with a moiré** (Hafren South
+  generated, about 2.4 km, 3-10 m beside the road; drive 2026-12-19, also a
+  fine net on a slope at 0.3 km): flat ground without grass whose texture
+  shimmers into ripples at a low angle. Not the terrain masks (UVs held
+  constant: no change) nor the checker section (72f3cb4). Next: find which
+  mesh it is (StageTest rays work only near the car: physics loads around
+  it) and compare with the same spot on the original road (s = the same:
+  the bent stretch keeps the original's distances).
+- **Generated stages and tree collision:** part of the PCG forest has no
+  collision (components naming NoCollision); trees planted within 25 m of a
+  generated road now come only from components naming BlockAll alone
+  (verified with StageTest rays, e63376c). Trees bent along with the real
+  road keep their own components' collision, whatever that is.
 - **Grass from about 4,500 m to the finish** (practice loop: reversed copy of
   7-11, then the finish piece) looks blotchier and whiter than elsewhere:
   compare with the same stretch of the original stage before treating it as
