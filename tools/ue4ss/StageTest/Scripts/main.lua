@@ -378,6 +378,12 @@ local function probe()
     local f = kml:GetForwardVector(cm:GetCameraRotation())
     local b = { X = a.X + f.X * 30000, Y = a.Y + f.Y * 30000, Z = a.Z + f.Z * 30000 }
     local none = { R = 0, G = 0, B = 0, A = 0 }
+    local pawn = pc.Pawn
+    if pawn and pawn:IsValid() then
+        local l = pawn:K2_GetActorLocation()
+        print(string.format("[StageTest] probe car at %.0f %.0f %.0f, camera at %.0f %.0f %.0f\n",
+            l.X, l.Y, l.Z, a.X, a.Y, a.Z))
+    end
     for ch = 0, 1 do -- TraceTypeQuery1 visibility, 2 camera
         local hit = {}
         local ok = ksl:LineTraceSingle(pc.Pawn, a, b, ch, true, {}, 0, hit, true, none, none, 0.0)
