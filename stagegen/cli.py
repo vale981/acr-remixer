@@ -562,6 +562,7 @@ def _build_wp(a, paks: str) -> int:
         cfg.synthetic_bend = True  # real road bent onto it (--cfg synthetic_bend=false: the plain generated road)
         cfg.synthetic_road_width = float(getattr(a, "road_width", 0) or 0)  # the bent road scaled to it (0: own)
         cfg.synthetic_relief = float(getattr(a, "relief", 1.0))
+        cfg.synthetic_forest = float(getattr(a, "forest_density", 1.0))
     if getattr(a, "no_forest", False):
         cfg.forest = "hide"
     if getattr(a, "no_grass", False):
@@ -945,6 +946,13 @@ def main(argv=None):
         default=1.0,
         metavar="SCALE",
         help="generated road: the land around it (0: a flat valley floor, 1: the default hillsides, 2: twice as hilly)",
+    )
+    b.add_argument(
+        "--forest-density",
+        type=float,
+        default=1.0,
+        metavar="SCALE",
+        help="generated road: trees along it (0: open land, 1: the default forest, 1.5: dense)",
     )
     b.add_argument(
         "--road-width-var",

@@ -174,6 +174,8 @@ ruts, edges and kerbs), bent onto them.
   curves are free, and the ruts may cut across them.
 - **Land around the road:** 0 a flat valley floor, 1 the default
   hillsides and hills, 2 twice as hilly (`--relief`).
+- **Forest along the road:** 0 open land, 1 the default forest, 1.5 dense
+  (`--forest-density`).
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a

@@ -113,6 +113,8 @@ class WPConfig:
     synthetic_road_width: float = 0.0
     # synthetic stages: relief of the generated land around the road (0 flat, 1 default, 2 twice as hilly)
     synthetic_relief: float = 1.0
+    # synthetic stages: forest density along the generated road (0 open land, 1 default, 1.5 dense)
+    synthetic_forest: float = 1.0
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1680,10 +1682,12 @@ def build_wp_stage(
         if cfg.synthetic_range:  # tree spots, on the strip's final terrain
             from scipy.interpolate import LinearNDInterpolator
 
-            from .synth import ground_field
+            from .synth import grid_surface, ground_field
 
             a_s, b_s = cfg.synthetic_range
-            H0 = ground_field(new_cl, relief=cfg.synthetic_relief)
+            # as the ground tiles show it (grid_surface): the trees beyond the
+            # strip stand on them
+            H0 = grid_surface(new_cl, ground_field(new_cl, relief=cfg.synthetic_relief))
             st0 = road_strip(
                 new_cl, half_road=half_, reach=150.0, ground=H0, blend_to=SYNTH_BLEND_TO_M, section=synth_section
             )
@@ -1702,7 +1706,7 @@ def build_wp_stage(
             ok_ = (d_all >= 7.0) & (d_mid <= 250.0) & (d_mid <= d_all + 1.0)
             dens_ = np.clip((d_all - 7.0) / 25.0, 0.15, 1.0)  # sparser near the road
             dens_ = np.where(d_all > 60.0, 0.6, dens_)  # and a little on the hillsides
-            ok_ &= rng_.random(len(Q)) < dens_
+            ok_ &= rng_.random(len(Q)) < dens_ * cfg.synthetic_forest
             Q = Q[ok_]
             zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
             zf = np.where(np.isfinite(zf), zf, H0(Q))

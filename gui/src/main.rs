@@ -109,6 +109,8 @@ struct Prefs {
     gen_width_var: f32,
     /// the land around a generated road (`--relief`: 0 flat, 1 default, 2 twice as hilly)
     gen_relief: f32,
+    /// trees along a generated road (`--forest-density`: 0 open land, 1 default, 1.5 dense)
+    gen_forest: f32,
     /// generated road written as pacenotes (`--pacenotes`; empty: from the corner mix)
     gen_notes: String,
     /// generated road's character: straights between corners (m), share of
@@ -178,6 +180,7 @@ impl Default for Prefs {
             gen_width: 0.0,
             gen_width_var: 0.15,
             gen_relief: 1.0,
+            gen_forest: 1.0,
             gen_notes: String::new(),
             gen_straight_min: 25.0,
             gen_straight_max: 160.0,
@@ -1445,6 +1448,8 @@ impl App {
                 format!("{:.2}", p.gen_width_var),
                 "--relief".into(),
                 format!("{:.2}", p.gen_relief),
+                "--forest-density".into(),
+                format!("{:.2}", p.gen_forest),
             ]);
             if p.gen_width > 0.0 {
                 args.push("--road-width".into());
@@ -2171,6 +2176,12 @@ impl eframe::App for App {
                                 .custom_formatter(|v, _| format!("{v:.1}")),
                         )
                         .on_hover_text("0: a flat valley floor, 1: the default hillsides, 2: twice as hilly");
+                        ui.add(
+                            egui::Slider::new(&mut p.gen_forest, 0.0..=1.5)
+                                .text("forest along the road")
+                                .custom_formatter(|v, _| format!("{v:.1}")),
+                        )
+                        .on_hover_text("0: open land, 1: the default forest, 1.5: dense");
                     });
                 });
                 if ui.button("List pieces / inspect stock map")
