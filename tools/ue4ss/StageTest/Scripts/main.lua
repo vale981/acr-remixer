@@ -445,4 +445,51 @@ RegisterKeyBind(Key.F3, function() ExecuteInGameThread(function()
     local ok, err = pcall(probe)
     if not ok then print("[StageTest] probe: " .. tostring(err) .. "\n") end
 end) end)
+-- F4: every visible mesh component whose bounds the camera's view line
+-- (300 m) passes through, nearest first: finds meshes without collision
+-- (traces go through them), e.g. a leftover road strip or what shows in a hole
+local function probe_bounds()
+    local pc = FindFirstOf("PlayerController")
+    if not pc or not pc:IsValid() then return end
+    local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local kml = StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
+    local cm = pc.PlayerCameraManager
+    local a = cm:GetCameraLocation()
+    local f = kml:GetForwardVector(cm:GetCameraRotation())
+    local hits = {}
+    for _, comp in ipairs(FindAllOf("StaticMeshComponent") or {}) do
+        if comp:IsValid() and comp:IsVisible() then
+            local o, e, r = {}, {}, {}
+            ksl:GetComponentBounds(comp, o, e, r)
+            -- slab test of the ray against the box (cm)
+            local t0, t1 = 0, 30000
+            for _, ax in ipairs({ "X", "Y", "Z" }) do
+                local lo, hi = o[ax] - e[ax], o[ax] + e[ax]
+                if math.abs(f[ax]) < 1e-9 then
+                    if a[ax] < lo or a[ax] > hi then t0 = 1; t1 = 0 end
+                else
+                    local u, v = (lo - a[ax]) / f[ax], (hi - a[ax]) / f[ax]
+                    if u > v then u, v = v, u end
+                    t0, t1 = math.max(t0, u), math.min(t1, v)
+                end
+            end
+            -- skip the huge (sky, backdrop) boxes: their size says nothing
+            if t0 <= t1 and math.max(e.X, e.Y) < 50000 then
+                hits[#hits + 1] = { t0, comp, e }
+            end
+        end
+    end
+    table.sort(hits, function(x, y) return x[1] < y[1] end)
+    print(string.format("[StageTest] bounds from %.0f %.0f %.0f: %d meshes on the view line\n", a.X, a.Y, a.Z, #hits))
+    for i = 1, math.min(#hits, 12) do
+        local t, comp, e = hits[i][1], hits[i][2], hits[i][3]
+        local mesh = comp.StaticMesh
+        print(string.format("[StageTest] bounds %5.0f m: %s | %s | box %.0fx%.0fx%.0f m\n", t / 100,
+            comp:GetFullName(), mesh and mesh:IsValid() and mesh:GetFullName() or "?", e.X / 50, e.Y / 50, e.Z / 50))
+    end
+end
+RegisterKeyBind(Key.F4, function() ExecuteInGameThread(function()
+    local ok, err = pcall(probe_bounds)
+    if not ok then print("[StageTest] bounds: " .. tostring(err) .. "\n") end
+end) end)
 print("[StageTest] loaded\n")

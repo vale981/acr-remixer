@@ -393,11 +393,12 @@ Estimate: weeks after a successful feasibility test.
   the bent tiles' terrain meshes within a few metres of the road (their
   gravel), with the mask position fixed some other way.
   (StageTest rays work only near the car: physics loads around it.)
-- **Generated stages and tree collision:** part of the PCG forest has no
-  collision (components naming NoCollision); trees planted within 25 m of a
-  generated road now come only from components naming BlockAll alone
-  (verified with StageTest rays, e63376c). Trees bent along with the real
-  road keep their own components' collision, whatever that is.
+- **Tree collision:** fixed 2026-12-20 (verified in-game). The car collides
+  with the baked data's shapes, not with the tree meshes: one capsule per
+  tree, named after the PCG actor. They now move with their trees (ab37a10).
+  Still open: trees in cell copies (repeated pieces) have no capsules; they
+  would need new shape entries, and list 2 indexes the entries. StageTest
+  rays and F3 trace UE collision, which says nothing about the car.
 - **Grass from about 4,500 m to the finish** (practice loop: reversed copy of
   7-11, then the finish piece) looks blotchier and whiter than elsewhere:
   compare with the same stretch of the original stage before treating it as
