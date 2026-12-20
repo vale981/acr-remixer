@@ -172,6 +172,8 @@ ruts, edges and kerbs), bent onto them.
   the same way too (its radius varied): the character shapes the road in
   between. *Follow the real corners* (1 by default) loosens that: at 0 the
   curves are free, and the ruts may cut across them.
+- **Land around the road:** 0 a flat valley floor, 1 the default
+  hillsides and hills, 2 twice as hilly (`--relief`).
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a

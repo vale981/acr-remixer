@@ -330,3 +330,14 @@ def test_bend_widen_scales_the_road_and_shifts_the_rest():
     assert np.allclose(b.lat_in(out, np.full(len(lat), 200.0)), lat)
     P, inside = b(np.c_[np.full(3, 200.0), [2.0, 0.0, 8.0], np.zeros(3)])
     assert inside.all() and np.allclose(P[:, 1], [3.0, 0.0, 9.5])
+
+
+def test_relief_scales_the_land_around_the_road():
+    from stagegen.build.synth import ground_field
+
+    s = np.linspace(0, 2000, 201)
+    cl = np.c_[s, np.zeros_like(s), np.full_like(s, 300.0)]
+    xy = np.c_[np.tile(np.linspace(100, 1900, 40), 10), np.repeat(np.linspace(-600, 600, 10), 40)]
+    spread = {r: float(np.std(ground_field(cl, relief=r)(xy))) for r in (0.0, 1.0, 2.0)}
+    assert np.allclose(ground_field(cl, relief=0.0)(xy), 300.0)  # a flat valley floor
+    assert spread[2.0] > 1.8 * spread[1.0] > 0

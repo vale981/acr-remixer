@@ -489,12 +489,15 @@ def stats_line(st: dict) -> str:
     )
 
 
-def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp: float = 15.0):
+def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp: float = 15.0, relief: float = 1.0):
     """Height of the surrounding ground, H(xy (N, 2)) -> z (N,) in metres: at
     the road's height along the route (smoothly averaged), with relief from
     20 m out, full by 80 m (near_amp: typical height of hillsides and hollows beside the
     road, ~150 m across) and gentle hills further out (low-frequency value
-    noise, growing with distance)."""
+    noise, growing with distance). relief scales both (0: a flat valley
+    floor at the road's height, 2: twice as hilly)."""
+    scale = float(relief)
+    hill_amp, near_amp = hill_amp * scale, near_amp * scale
     from scipy.ndimage import gaussian_filter
     from scipy.interpolate import RegularGridInterpolator
     from scipy.spatial import cKDTree
@@ -532,8 +535,8 @@ def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp
             z_near
             + near_amp * near * relief(xy)
             + hill_amp * ridge * fade * (0.6 + hills(xy))
-            + 0.02 * np.clip(d[:, 0] - 200.0, 0.0, 700.0) * ridge
-            - 0.1 * np.maximum(d[:, 0] - 900.0, 0.0)
+            + scale * 0.02 * np.clip(d[:, 0] - 200.0, 0.0, 700.0) * ridge
+            - scale * 0.1 * np.maximum(d[:, 0] - 900.0, 0.0)
         )
 
     return H

@@ -107,6 +107,8 @@ struct Prefs {
     /// generated road: mean width (m; 0 = the stage's own) and its variation (fraction)
     gen_width: f32,
     gen_width_var: f32,
+    /// the land around a generated road (`--relief`: 0 flat, 1 default, 2 twice as hilly)
+    gen_relief: f32,
     /// generated road written as pacenotes (`--pacenotes`; empty: from the corner mix)
     gen_notes: String,
     /// generated road's character: straights between corners (m), share of
@@ -175,6 +177,7 @@ impl Default for Prefs {
             gen_fast: 32.0,
             gen_width: 0.0,
             gen_width_var: 0.15,
+            gen_relief: 1.0,
             gen_notes: String::new(),
             gen_straight_min: 25.0,
             gen_straight_max: 160.0,
@@ -1440,6 +1443,8 @@ impl App {
                 ),
                 "--road-width-var".into(),
                 format!("{:.2}", p.gen_width_var),
+                "--relief".into(),
+                format!("{:.2}", p.gen_relief),
             ]);
             if p.gen_width > 0.0 {
                 args.push("--road-width".into());
@@ -2160,6 +2165,12 @@ impl eframe::App for App {
                                     .custom_formatter(|v, _| format!("±{:.0} %", v * 100.0)),
                             );
                         });
+                        ui.add(
+                            egui::Slider::new(&mut p.gen_relief, 0.0..=2.0)
+                                .text("land around the road")
+                                .custom_formatter(|v, _| format!("{v:.1}")),
+                        )
+                        .on_hover_text("0: a flat valley floor, 1: the default hillsides, 2: twice as hilly");
                     });
                 });
                 if ui.button("List pieces / inspect stock map")

@@ -561,6 +561,7 @@ def _build_wp(a, paks: str) -> int:
         cfg.synthetic_range = tuple(float(v) for v in layout.piece_ranges[1])
         cfg.synthetic_bend = True  # real road bent onto it (--cfg synthetic_bend=false: the plain generated road)
         cfg.synthetic_road_width = float(getattr(a, "road_width", 0) or 0)  # the bent road scaled to it (0: own)
+        cfg.synthetic_relief = float(getattr(a, "relief", 1.0))
     if getattr(a, "no_forest", False):
         cfg.forest = "hide"
     if getattr(a, "no_grass", False):
@@ -937,6 +938,13 @@ def main(argv=None):
         default=0.0,
         metavar="M",
         help="generated road: mean width (default: the stage's own road, bent onto it)",
+    )
+    b.add_argument(
+        "--relief",
+        type=float,
+        default=1.0,
+        metavar="SCALE",
+        help="generated road: the land around it (0: a flat valley floor, 1: the default hillsides, 2: twice as hilly)",
     )
     b.add_argument(
         "--road-width-var",

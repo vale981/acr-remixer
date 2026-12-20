@@ -111,6 +111,8 @@ class WPConfig:
     synthetic_bend: bool = False
     # synthetic stages with bent road: its width in m (median; 0: the stage's own)
     synthetic_road_width: float = 0.0
+    # synthetic stages: relief of the generated land around the road (0 flat, 1 default, 2 twice as hilly)
+    synthetic_relief: float = 1.0
     own_level: str | None = None  # write the level under this name (/Game/Levels/<name>), not over the original
     display_name: str | None = None  # menu name of an own-level stage
     build_params: dict | None = None  # how it was built (stored with it: regenerate / load settings)
@@ -1681,7 +1683,7 @@ def build_wp_stage(
             from .synth import ground_field
 
             a_s, b_s = cfg.synthetic_range
-            H0 = ground_field(new_cl)
+            H0 = ground_field(new_cl, relief=cfg.synthetic_relief)
             st0 = road_strip(
                 new_cl, half_road=half_, reach=150.0, ground=H0, blend_to=SYNTH_BLEND_TO_M, section=synth_section
             )
@@ -2482,7 +2484,7 @@ def build_wp_stage(
             # field it rose as brown slabs beside a generated middle stretch
             from .synth import ground_field
 
-            synth_field_ = ground_field(new_cl)
+            synth_field_ = ground_field(new_cl, relief=cfg.synthetic_relief)
             # well below (it only writes the colours): 1.5 m down, its coarse
             # faces came up through the strip in places
             filler_h = lambda xy: synth_field_(xy) - 4.0  # noqa: E731
@@ -2866,7 +2868,7 @@ def build_wp_stage(
         from .synth import grid_surface, ground_field, ground_tiles, strip_inside
 
         # the generated ground field (the hidden filler lies 4 m below it)
-        synth_H = ground_field(new_cl)
+        synth_H = ground_field(new_cl, relief=cfg.synthetic_relief)
         H_tiles = grid_surface(new_cl, synth_H)  # what the ground tiles show: the strip's edge meets it
         synth_strips = [
             road_strip(
