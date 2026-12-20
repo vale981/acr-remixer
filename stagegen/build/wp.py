@@ -50,6 +50,7 @@ from .mesh_clip import (
     lower_under,
     displace_payload,
     find_lods,
+    lod0_mesh,
     mesh_export_index,
     surface_over,
     warp_payload,
@@ -1378,16 +1379,11 @@ def build_wp_stage(
             continue
         mpk_ = Package(fs.read(mp))
         mb_ = mpk_.export_bytes(mpk_.exports[mesh_export_index(mpk_)])
-        lods_ = find_lods(mb_)
-        if not lods_:
+        if not find_lods(mb_):
             continue
-        P_ = np.frombuffer(mb_, "<f4", 3 * lods_[0].n, lods_[0].pos_off).reshape(-1, 3).astype(np.float64)
+        P_, T_ = lod0_mesh(mb_, drop_degenerate=False)
         tile_src[own] = (P_ + c.loc) / 100
-        tris_ = [
-            np.frombuffer(mb_, "<u4" if w_ == 4 else "<u2", cnt_ // w_, off_).reshape(-1, 3)
-            for off_, cnt_, w_ in lods_[0].index_bufs
-        ]
-        tile_occ[own] = _occupancy(tile_src[own][:, :2], np.vstack(tris_) if tris_ else np.empty((0, 3), int))
+        tile_occ[own] = _occupancy(tile_src[own][:, :2], T_)
     filler_plan: dict = {}  # name -> None (rigid with bd_piece) | shift (2,) | "hide"
     filler_clones: list = []  # [(backdrop tile name, shift (2,))]: extra tiles as cloned actors
     filler_clone_pkgs: list = []  # [(out key, new path, package data, source path)]: their meshes
@@ -2286,13 +2282,9 @@ def build_wp_stage(
     def collect_ground(nb_, to_world, near_m: float = 40.0):
         """LOD0 triangles of a finished mesh payload, in world metres, those near
         the road (hidden ones, collapsed by the clip, skipped)."""
-        lod = find_lods(nb_)[0]
-        Wv = to_world(np.frombuffer(nb_, "<f4", 3 * lod.n, lod.pos_off).reshape(-1, 3).astype(np.float64))
-        for off_, cnt_, w_ in lod.index_bufs:
-            tri_ = np.frombuffer(nb_, "<u4" if w_ == 4 else "<u2", cnt_ // w_, off_).reshape(-1, 3)
-            tri_ = tri_[(tri_[:, 0] != tri_[:, 1]) & (tri_[:, 1] != tri_[:, 2]) & (tri_[:, 0] != tri_[:, 2])]
-            if not len(tri_):
-                continue
+        P_, tri_ = lod0_mesh(nb_)
+        Wv = to_world(P_)
+        if len(tri_):
             T_ = Wv[tri_]
             cen_ = T_.mean(1)
             rad_ = np.linalg.norm(T_ - cen_[:, None], axis=2).max(1)
@@ -2601,8 +2593,7 @@ def build_wp_stage(
                     n_hid += 1
             new_pkgs[p] = rewrite_package(mpk, {mi: nb_out})
             # visual check: final filler vertices (LOD0) in world space
-            lod0 = find_lods(nb)[0]
-            Pn = np.frombuffer(nb, "<f4", 3 * lod0.n, lod0.pos_off).reshape(-1, 3).astype(np.float64)
+            Pn, tri_ = lod0_mesh(nb)  # every section's triangles, without hidden ones
             srcn = (Pn + pivot) / 100
             if isinstance(plan, np.ndarray):
                 Wn = srcn.copy()
@@ -2610,12 +2601,9 @@ def build_wp_stage(
             else:
                 Wn = srcn @ pieces[bd_piece].R.T + pieces[bd_piece].t
             filler_vis.append(Wn)
-            for off_, cnt_, w_ in lod0.index_bufs:  # every section's triangles
-                tri_ = np.frombuffer(nb, "<u4" if w_ == 4 else "<u2", cnt_ // w_, off_).reshape(-1, 3)
-                tri_ = tri_[(tri_[:, 0] != tri_[:, 1]) | (tri_[:, 1] != tri_[:, 2])]  # skip hidden ones
-                if len(tri_):
-                    filler_tris.append(Wn[tri_][:, :, :2])
-                    filler_tris3.append(Wn[tri_])
+            if len(tri_):
+                filler_tris.append(Wn[tri_][:, :, :2])
+                filler_tris3.append(Wn[tri_])
         # extra tiles: a reshaped copy of the backdrop mesh each (own package),
         # shown by a clone of its actor in the main level
         if filler_clones:
@@ -2651,16 +2639,13 @@ def build_wp_stage(
                     (f"{p}#F{k_c}", p.replace("/Content/", f"/Content/Stagegen/{cfg.own_level}/F{k_c}/", 1), data, p)
                 )
                 by_tile[name].append((new_pkg, pivot + np.r_[sh * 100, 0.0]))
-                lod0 = find_lods(nb)[0]  # coverage check: final vertices
-                Wn = (np.frombuffer(nb, "<f4", 3 * lod0.n, lod0.pos_off).reshape(-1, 3) + pivot) / 100
+                P_, tri_ = lod0_mesh(nb)  # coverage check: final vertices
+                Wn = (P_ + pivot) / 100
                 Wn[:, :2] += sh
                 filler_vis.append(Wn)
-                for off_, cnt_, w_ in lod0.index_bufs:
-                    tri_ = np.frombuffer(nb, "<u4" if w_ == 4 else "<u2", cnt_ // w_, off_).reshape(-1, 3)
-                    tri_ = tri_[(tri_[:, 0] != tri_[:, 1]) | (tri_[:, 1] != tri_[:, 2])]
-                    if len(tri_):
-                        filler_tris.append(Wn[tri_][:, :, :2])
-                        filler_tris3.append(Wn[tri_])
+                if len(tri_):
+                    filler_tris.append(Wn[tri_][:, :, :2])
+                    filler_tris3.append(Wn[tri_])
             md = new_pkgs.get(ws.main) or fs.read(ws.main)
             for name, items in by_tile.items():
                 act_i = next(i for i, e in enumerate(main0.exports) if e.name == bd_actor.get(name, name))
@@ -3016,12 +3001,8 @@ def build_wp_stage(
                 nb, _ = warp_payload(nb, lambda P, pv_=pv_, bend_=bend_: bend_((P + pv_) / 100)[0] * 100 - pv_)
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
                 n_bent += 1
-                lod_ = find_lods(nb)[0]
-                Wr_ = (np.frombuffer(nb, "<f4", 3 * lod_.n, lod_.pos_off).reshape(-1, 3) + pv_) / 100
-                for off_, cnt_, w_ in lod_.index_bufs:
-                    t_ = np.frombuffer(nb, "<u4" if w_ == 4 else "<u2", cnt_ // w_, off_).reshape(-1, 3)
-                    t_ = t_[(t_[:, 0] != t_[:, 1]) & (t_[:, 1] != t_[:, 2]) & (t_[:, 0] != t_[:, 2])]
-                    bent_road_tris.append(Wr_[t_])
+                P_, t_ = lod0_mesh(nb)
+                bent_road_tris.append(((P_ + pv_) / 100)[t_])
         if "range" in synth_bend:
             rep.checks.append(
                 f"synthetic ground: real road bent onto {synth_bend['range'][1] - synth_bend['range'][0]:.0f} m "

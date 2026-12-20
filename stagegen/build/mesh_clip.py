@@ -213,6 +213,22 @@ def lower_under(b: bytes, to_world, z_to_local, pts: np.ndarray, margin: float) 
     return bytes(out), moved
 
 
+def lod0_mesh(b: bytes, drop_degenerate: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """(positions (n, 3) cm, mesh-local; triangles (m, 3)) of a mesh payload's
+    LOD0, every section's; drop_degenerate: without those with two equal
+    corners (the clip collapses hidden triangles that way)."""
+    lod = find_lods(b)[0]
+    P = np.frombuffer(b, "<f4", 3 * lod.n, lod.pos_off).reshape(-1, 3).astype(np.float64)
+    tris = [
+        np.frombuffer(b, "<u4" if w == 4 else "<u2", cnt // w, off).reshape(-1, 3).astype(np.int64)
+        for off, cnt, w in lod.index_bufs
+    ]
+    T = np.vstack(tris) if tris else np.empty((0, 3), np.int64)
+    if drop_degenerate:
+        T = T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])]
+    return P, T
+
+
 def surface_over(T: np.ndarray, pts: np.ndarray) -> np.ndarray:
     """Per point (N,3): the most a triangle (T,3,3) above it (seen from above)
     lies over the point's z; -inf where no triangle covers it."""
