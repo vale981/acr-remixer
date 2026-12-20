@@ -1748,17 +1748,21 @@ def build_wp_stage(
             # material: the strip's triangles fill the index buffer from the
             # start and ran on into it (a fine grid on the grass slopes,
             # seen in a drive; Hafren South 0405 Terrain_0)
+            terrs_ = [x for x in ps_ if "_Terrain_" in x]
             terr_p = next(
                 (
                     x
-                    for x in ps_
-                    if "_Terrain_" in x
-                    and not any(
+                    for x in terrs_
+                    if not any(
                         str(i).endswith("/WorldGridMaterial") for i in Package(fs.read(x)).imported_package_names()
                     )
                 ),
                 None,
             )
+            # (Sweden Vargasen: every terrain mesh imports it; there only as
+            # a fallback, below, when no other template is left)
+            grid_ = terr_p is None
+            terr_p = terr_p or next(iter(terrs_), None)
             if not road_p or not terr_p:
                 continue
             caps_ = []
@@ -1767,7 +1771,14 @@ def build_wp_stage(
                 caps_.append(capacity(mpk_.export_bytes(mpk_.exports[mesh_export_index(mpk_)])))
             if len(caps_[0]) < 3 or len(caps_[1]) < 3:
                 continue
-            cands.append((key_, road_p, terr_p, caps_))
+            cands.append((key_, road_p, terr_p, caps_, grid_))
+        clean_ = [c_ for c_ in cands if not c_[4]]
+        if not clean_ and cands:
+            rep.checks.append(
+                "synthetic ground: every template terrain mesh imports the engine's checker material "
+                "(WorldGridMaterial); used anyway"
+            )
+        cands = [c_[:4] for c_ in (clean_ or cands)]
         cands.sort(key=lambda c_: -(c_[3][0][0][1] + c_[3][1][0][1]))
         plan_ = cut_plan(synth_strips, [(list(c_[3][0][:3]), list(c_[3][1][:3])) for c_ in cands])
         for (key_, road_p, terr_p, _caps), rr in zip(cands, plan_):
