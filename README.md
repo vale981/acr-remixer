@@ -170,7 +170,8 @@ ruts, edges and kerbs), bent onto them.
   The road's surface (ruts, verges) is the stage's own real road bent onto
   the new one, so where the real road has a corner the generated one turns
   the same way too (its radius varied): the character shapes the road in
-  between.
+  between. *Follow the real corners* (1 by default) loosens that: at 0 the
+  curves are free, and the ruts may cut across them.
 - **Pacenotes:** or write the road yourself in the co-driver's language,
   e.g. `L4 long into R2 tightens 100 crest R5 50 L3`: `L`/`R` with 1–6,
   `long`, `short`, `tightens`, `opens`, `into` (no straight in between), a

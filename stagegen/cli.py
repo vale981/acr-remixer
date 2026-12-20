@@ -165,13 +165,15 @@ def _fnv_tag(text: str) -> str:
 
 def _char_tag(a) -> str:
     """A generated road's character (--straights, --alternate, --hills,
-    --crests) in its name when not the default: "X" + the FNV tag of
+    --crests, --jumps, --follow) in its name when not the default: "X" + the FNV tag of
     'MIN-MAX|ALT|HILLS|CRESTS' (e.g. '25-160|0.70|1.00|1.0'; the GUI computes
     the same), else ""."""
     ch = _character(a)
     text = f"{ch.straight_min:.0f}-{ch.straight_max:.0f}|{ch.alternate:.2f}|{ch.hills:.2f}|{ch.crests:.1f}"
     if ch.jumps > 0:  # (only then: the names from before jumps stay)
         text += f"|J{ch.jumps:.1f}"
+    if f"{ch.follow:.2f}" != "1.00":  # (likewise)
+        text += f"|F{ch.follow:.2f}"
     return "" if text == "25-160|0.70|1.00|1.0" else "X" + _fnv_tag(text)
 
 
@@ -185,6 +187,7 @@ def _character(a):
         getattr(a, "hills", None),
         getattr(a, "crests", None),
         getattr(a, "jumps", None),
+        getattr(a, "follow", None),
     )
 
 
@@ -981,6 +984,15 @@ def main(argv=None):
         default=None,
         metavar="PER_KM",
         help="generated road: jumps per km (default 0)",
+    )
+    b.add_argument(
+        "--follow",
+        type=float,
+        default=None,
+        metavar="SHARE",
+        help="generated road: how closely its corners follow the real road bent onto it, whose ruts "
+        "run with the real corners (1: corners where the real ones are, the default; 0: free curves, "
+        "the ruts may cut across them)",
     )
     b.add_argument(
         "--code",

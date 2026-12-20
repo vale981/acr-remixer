@@ -153,6 +153,19 @@ def test_generated_road_turns_where_the_real_road_does():
         assert (np.abs(k[300:]) > FOLLOW_K).any()  # elsewhere corners of its own
 
 
+def test_free_curves_ignore_the_real_road():
+    from stagegen.build.synth import Character, generate_middle
+
+    follow = np.zeros(1000)
+    follow[200:250] = 1 / 60.0
+    p0 = np.array([0.0, 0.0, 300.0])
+    free = Character.parse(follow=0.0)
+    assert np.allclose(
+        generate_middle(p0, 0.0, 0.0, 2000, seed=1, follow=follow, character=free),
+        generate_middle(p0, 0.0, 0.0, 2000, seed=1),
+    )
+
+
 def test_character_tag_in_the_stage_name():
     """Only a non-default character changes a generated stage's name and
     folder; the GUI's test pins the same tag (XFE3115C1)."""
@@ -164,6 +177,7 @@ def test_character_tag_in_the_stage_name():
     assert _char_tag(N(straights="25-160", alternate=0.7, hills=1.0, crests=1.0)) == ""
     assert _char_tag(N(straights="10-60", alternate=0.8, hills=1.0, crests=None)) == "XFE3115C1"
     assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, jumps=1.0)) == "X1B99877C"
+    assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, follow=0.0)) == "XF0F1A52D"
 
 
 def test_pacenotes_in_the_games_words():

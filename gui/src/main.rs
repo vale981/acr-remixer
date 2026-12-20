@@ -119,6 +119,8 @@ struct Prefs {
     gen_crests: f32,
     /// generated road: jumps per km (`--jumps`)
     gen_jumps: f32,
+    /// generated road: how closely its corners follow the bent real road's (`--follow`)
+    gen_follow: f32,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -180,6 +182,7 @@ impl Default for Prefs {
             gen_hills: 1.0,
             gen_crests: 1.0,
             gen_jumps: 0.0,
+            gen_follow: 1.0,
             forest: true,
             grass: true,
             foliage: true,
@@ -312,6 +315,10 @@ fn char_text(p: &Prefs) -> String {
     if p.gen_jumps > 0.0 {
         // (only then, as the backend: the names from before jumps stay)
         t.push_str(&format!("|J{:.1}", p.gen_jumps));
+    }
+    if format!("{:.2}", p.gen_follow) != "1.00" {
+        // (likewise)
+        t.push_str(&format!("|F{:.2}", p.gen_follow));
     }
     t
 }
@@ -1453,6 +1460,8 @@ impl App {
                     format!("{:.1}", p.gen_crests),
                     "--jumps".into(),
                     format!("{:.1}", p.gen_jumps),
+                    "--follow".into(),
+                    format!("{:.2}", p.gen_follow),
                 ]);
             }
         } else {
@@ -2128,6 +2137,15 @@ impl eframe::App for App {
                                     .custom_formatter(|v, _| format!("{v:.1}")),
                             )
                             .on_hover_text("Sharper crests, called as jumps (default 0)");
+                            ui.add(
+                                egui::Slider::new(&mut p.gen_follow, 0.0..=1.0)
+                                    .text("follow the real corners")
+                                    .custom_formatter(|v, _| format!("{v:.2}")),
+                            )
+                            .on_hover_text(
+                                "The road surface is the real road's, bent: its ruts run with the real corners. \
+                                 1: corners where the real ones are (the default); 0: free curves, the ruts may cut across them",
+                            );
                         });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
@@ -2754,6 +2772,13 @@ mod tests {
             ..Default::default()
         };
         assert!(build_dir(&q, 1).ends_with("WalesS4HafrenSouth_gen1L3000X1B99877C"));
+        // free curves likewise: XF0F1A52D = "25-160|0.70|1.00|1.0|F0.00"
+        let f = Prefs {
+            gen_jumps: 0.0,
+            gen_follow: 0.0,
+            ..q
+        };
+        assert!(build_dir(&f, 1).ends_with("WalesS4HafrenSouth_gen1L3000XF0F1A52D"));
     }
 
     fn lines(input: &[u8]) -> Vec<String> {
