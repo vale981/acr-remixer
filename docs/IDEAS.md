@@ -378,10 +378,17 @@ Estimate: weeks after a successful feasibility test.
   generated, about 2.4 km, 3-10 m beside the road; drive 2026-12-19, also a
   fine net on a slope at 0.3 km): flat ground without grass whose texture
   shimmers into ripples at a low angle. Not the terrain masks (UVs held
-  constant: no change) nor the checker section (72f3cb4). Next: find which
-  mesh it is (StageTest rays work only near the car: physics loads around
-  it) and compare with the same spot on the original road (s = the same:
-  the bent stretch keeps the original's distances).
+  constant: no change) nor the checker section (72f3cb4). Cause, from the
+  same spot on the original (the bent stretch keeps its distances): there
+  the road has a wide flat gravel lay-by, painted into the *terrain* mesh by
+  its masks. Bent tiles' terrain meshes are emptied (their position masks
+  went wrong), so the strip's terrain shows there: the lay-by's flat shape
+  (it copies the real cross-section) in the templates' uniform grass
+  material, without grass instances. Ideas: give the strip's road part the
+  width of the real road surface including such aprons (the cross-section
+  knows the road's physical material); or flatten the cross-section's
+  aprons into ordinary verge slopes.
+  (StageTest rays work only near the car: physics loads around it.)
 - **Generated stages and tree collision:** part of the PCG forest has no
   collision (components naming NoCollision); trees planted within 25 m of a
   generated road now come only from components naming BlockAll alone
