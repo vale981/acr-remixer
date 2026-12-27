@@ -177,7 +177,7 @@ impl Default for Prefs {
             code: String::new(),
             mix: Vec::new(),
             concat: false,
-            generated: false,
+            generated: true,
             gen_slow: 22.0,
             gen_medium: 46.0,
             gen_fast: 32.0,
@@ -2127,9 +2127,10 @@ impl eframe::App for App {
                 .default_open(p.generated)
                 .show(ui, |ui| {
                     ui.small(
-                        "Experimental: the stage above gives the start, the finish, the surface \
-                         and the trees; the road in between (Length) is generated: corners, \
-                         pacenotes, ground and trees along it. Mixed stages are not used then.",
+                        "The stage above gives the start, the finish, the surface and the trees; \
+                         the road in between (Length) is generated: corners, pacenotes, ground and \
+                         trees along it. Off: the classic mode, the stage's own road cut into pieces \
+                         and joined in a new order (deprecated; mixed stages need it).",
                     );
                     ui.checkbox(&mut p.generated, "Generate the road between start and finish");
                     ui.add_enabled_ui(p.generated, |ui| {
@@ -2438,7 +2439,7 @@ impl eframe::App for App {
                         }
                     });
             }
-            if !VERIFIED.contains(&self.prefs.stage.as_str()) {
+            if !self.prefs.generated && !VERIFIED.contains(&self.prefs.stage.as_str()) {
                 ui.colored_label(egui::Color32::from_rgb(230, 170, 60), "Experimental stage: not yet verified in-game.");
             }
             if let Some(pv) = &self.preview {
@@ -2796,6 +2797,7 @@ mod tests {
             out_dir: "out".into(),
             length_m: 5000.0,
             mix: vec!["GreeceS3Elatia".into()],
+            generated: false,
             ..Default::default()
         };
         assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth+GreeceS3Elatia_seed1_5000m"));
@@ -2823,6 +2825,7 @@ mod tests {
             stage: "WalesS4HafrenSouth".into(),
             out_dir: "out".into(),
             length_m: 4500.0,
+            generated: false,
             ..Default::default()
         };
         assert!(build_dir(&p, 1).ends_with("WalesS4HafrenSouth_seed1_4500m"));
