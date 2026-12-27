@@ -105,6 +105,32 @@ local function cam_text()
     return (ok and l) and string.format("(%.0f, %.0f, %.0f)", l.X / 100, l.Y / 100, l.Z / 100) or "?"
 end
 
+-- ../hide.txt: component classes (one per line, e.g.
+-- HierarchicalInstancedStaticMeshComponent) hidden before the first shot, to
+-- find out what draws an artifact
+local HIDE = here .. "../hide.txt"
+function hide_listed()
+    local f = io.open(HIDE, "r")
+    if not f then return end
+    for cls in f:lines() do
+        -- "Class" or "Class name-pattern" (a Lua pattern on the full name)
+        local pat
+        cls, pat = cls:match("^%s*(%S+)%s*(%S*)")
+        if cls then
+            local n = 0
+            for _, c in ipairs(FindAllOf(cls) or {}) do
+                if c:IsValid() and not string.find(c:GetFName():ToString(), "^Default__")
+                    and (pat == "" or string.find(c:GetFullName(), pat)) then
+                    pcall(function() c:SetVisibility(false, true) end)
+                    n = n + 1
+                end
+            end
+            print(string.format("[StageTest] hid %d %s %s\n", n, cls, pat))
+        end
+    end
+    f:close()
+end
+
 -- tour state machine; ticks every 0.25 s, each tick's work runs on the game thread
 local state, points, i, t, done = "wait_car", nil, 0, 0, false
 local function step()
@@ -147,6 +173,7 @@ local function step()
     elseif state == "cam" and t >= 8 then               -- debug camera exists after a moment
         state, i, t = "move", 0, 0
     elseif state == "move" then
+        if i == 0 then hide_listed() end
         i = i + 1
         if i > #points then
             -- the debug camera does not give the car back reliably (toggling,
