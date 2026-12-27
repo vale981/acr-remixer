@@ -229,6 +229,8 @@ PCG_FOREST = ("PCGPartitionActor", "PCGPartitionGridActor")
 # are bent onto the generated stretch (the strip takes the real cross-section
 # out to here, so collision and the bent meshes agree)
 BEND_LAT_M = 22.5
+# m: the bent road keeps a verge this wide beyond its lane; its lay-bys beyond go
+LAYBY_VERGE_M = 2.0
 # synthetic stages: the strip's terrain has run into the surrounding ground
 # (and its hillsides) by this far from the route
 SYNTH_BLEND_TO_M = 70.0
@@ -1637,8 +1639,20 @@ def build_wp_stage(
                 inb_ = np.isfinite(to_src(s_new_))
                 hw_real = sec_.half_width(to_src(s_new_[inb_]))
                 if np.isfinite(hw_real).any():
+                    # the road without its lay-bys (wider gravel aprons, tens
+                    # of metres long), by source distance: beyond it plus a
+                    # verge the bent road's mesh is cut away (see keep_bent)
+                    from scipy.ndimage import median_filter
+
+                    s_src_ = to_src(s_new_[inb_])
+                    hw_lane_ = median_filter(
+                        np.nan_to_num(hw_real, nan=float(np.nanmedian(hw_real))), size=75, mode="nearest"
+                    )
+                    synth_bend["lane"] = lambda s, s_=s_src_, h_=hw_lane_: np.interp(s, s_, h_)
                     half_ = half_.copy()
-                    half_[inb_] = np.clip(np.nan_to_num(hw_real, nan=float(np.median(half_))), 2.5, 7.5)
+                    # (the lane: on the lay-bys, now grass, the road's surface
+                    # and its collision reached out over them)
+                    half_[inb_] = np.clip(hw_lane_, 2.5, 7.5)
                     # a chosen road width (0: the stage's own): the real road
                     # scaled sideways to it, everything beside it moved out
                     if cfg.synthetic_road_width > 0:
@@ -2927,6 +2941,7 @@ def build_wp_stage(
         # outside the stretch or beyond the verge hidden; their other meshes empty
         n_bent = 0
         n_sliver = [0]
+        n_apron = [0]  # lay-by triangles cut away (keep_bent)
         bent_road_tris: list = []  # the bent road meshes' LOD0 triangles (world m)
         for key_ in synth_bend.get("keys", ()):
             if key_ not in tile_pivot:
@@ -2959,6 +2974,11 @@ def build_wp_stage(
                 # another stretch of the source road and go there, the
                 # triangle drawn out into a sliver across the sky. Those whose
                 # edges bending stretches far go too.
+                # Its lay-bys (gravel aprons beyond the road and a verge) go
+                # too: their material takes its masks by position, and bent
+                # off its own spot it showed flat green bands with a moire;
+                # the strip's grass (a copy of the real cross-section) shows
+                # there instead.
                 def keep_bent(T_cm, pv_=pv_, bend_=bend_):
                     T_m = (T_cm + pv_) / 100
                     ok_ = bend_(T_m.mean(1))[1]
@@ -2967,7 +2987,13 @@ def build_wp_stage(
                     e1_ = np.linalg.norm(Q_ - np.roll(Q_, 1, axis=1), axis=2).max(1)
                     long_ = e1_ > 1.5 * e0_ + 2.0
                     n_sliver[0] += int((ok_ & long_).sum())
-                    return ok_ & ~long_
+                    keep_ = ok_ & ~long_
+                    if "lane" in synth_bend:
+                        s_c, lat_c = bend_.source(T_m.mean(1))
+                        apron_ = np.abs(lat_c) > synth_bend["lane"](s_c) + LAYBY_VERGE_M
+                        n_apron[0] += int((keep_ & apron_).sum())
+                        keep_ &= ~apron_
+                    return keep_
 
                 nb, _ = clip_mesh_payload(b_, keep_bent, whole=True)
                 nb, _ = warp_payload(nb, lambda P, pv_=pv_, bend_=bend_: bend_((P + pv_) / 100)[0] * 100 - pv_)
@@ -2979,7 +3005,8 @@ def build_wp_stage(
             rep.checks.append(
                 f"synthetic ground: real road bent onto {synth_bend['range'][1] - synth_bend['range'][0]:.0f} m "
                 f"of the generated stretch ({n_bent} road meshes of {len(synth_bend['keys'])} tiles; "
-                f"{n_sliver[0]} triangles stretched by the bend dropped)"
+                f"{n_sliver[0]} triangles stretched by the bend dropped, {n_apron[0]} of lay-bys beyond the "
+                f"lane and a {LAYBY_VERGE_M:.0f} m verge cut away: grass there)"
             )
         for key_, (road_p, terr_p, (V_g, T_g, uv_g)) in synth_ground.items():
             for p_ in (road_p, terr_p):

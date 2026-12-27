@@ -567,15 +567,36 @@ def strip_inside(strip: Strip, cell: float = 5.0):
     z, _ = probe(col, Q, np.full(len(Q), 1e6), above=0.0)
     mask = np.isfinite(z).reshape(shape)
     depth = distance_transform_edt(mask) * cell - 0.5 * cell  # cell centres: half a cell to the edge
+    # the strip's road's lowest surface within ~25 m: a ground grid vertex
+    # there stays under it (the grid's triangles reach ~20 m from a vertex;
+    # where the strip is narrow, a road in a cutting, the grid came up
+    # through the road). Only the road's: kept under all of the strip, the
+    # grid's triangles dipped metres under the strip's edges.
+    from scipy.ndimage import minimum_filter
 
-    def inside(xy):
+    road_col = Collision(
+        A[: len(strip.road_t)], np.zeros(len(strip.road_t), int), np.ones(len(strip.road_t)), [""], [""]
+    )
+    z_road, _ = probe(road_col, Q, np.full(len(Q), 1e6), above=0.0)
+    z_road = z_road.reshape(shape)
+    low = minimum_filter(np.where(np.isfinite(z_road), z_road, np.inf), size=11, mode="nearest")
+
+    def cells(xy, grid, fill):
         xy = np.atleast_2d(np.asarray(xy, np.float64))[:, :2]
         ij = np.round((xy - lo) / cell).astype(int)
         ok = (ij >= 0).all(1) & (ij[:, 0] < shape[0]) & (ij[:, 1] < shape[1])
-        out = np.full(len(xy), -cell)
-        out[ok] = depth[ij[ok, 0], ij[ok, 1]]
+        out = np.full(len(xy), fill)
+        out[ok] = grid[ij[ok, 0], ij[ok, 1]]
         return out
 
+    def inside(xy):
+        return cells(xy, depth, -cell)
+
+    def lowest(xy):
+        """The strip's road's lowest surface within ~25 m of xy (inf where none)."""
+        return cells(xy, low, np.inf)
+
+    inside.lowest = lowest
     return inside
 
 
@@ -646,8 +667,15 @@ def ground_tiles(
             d, _ = tree.query(XY)
             s = np.clip(1.0 - d / sink_m, 0.0, 1.0)
             if inside is not None:
-                s = np.minimum(s, np.clip(inside(XY) / (1.5 * spacing), 0.0, 1.0))
+                m_in = inside(XY)
+                s = np.minimum(s, np.clip(m_in / (1.5 * spacing), 0.0, 1.0))
             Z = Z - 3.0 * s * s * (3 - 2 * s)
+            if inside is not None and hasattr(inside, "lowest"):
+                # inside a narrow strip (a road in a cutting, squeezed on the
+                # inside of corners) the grid sank too little and came up
+                # through the road: as far down as needed there, no further
+                in_ = m_in > 0
+                Z[in_] = np.minimum(Z[in_], inside.lowest(XY[in_]) - 0.3)
             tiles.append((np.c_[XY, Z], T.copy(), XY / TERRAIN_UV_M))
     return tiles
 
@@ -716,16 +744,21 @@ class Bend:
         hw = self.hw(s)
         return np.where(np.abs(lat) <= self.k * hw, lat / self.k, lat - np.sign(lat) * (self.k - 1.0) * hw)
 
+    def source(self, P):
+        """World points (N, 3) m -> (distance along the source road, lateral
+        offset from it (m, + = left))."""
+        P = np.atleast_2d(np.asarray(P, np.float64))
+        _, i = self.tree.query(P[:, :2])
+        d = P[:, :2] - self.C[i, :2]
+        n = np.c_[-self.t[i, 1], self.t[i, 0]]
+        return self.s[i] + (d * self.t[i]).sum(1), (d * n).sum(1)
+
     def __call__(self, P, lim=None):
         """World points (N, 3) m -> (new points (N, 3), inside (N,) bool);
         lim: lateral limit for `inside` (default: the one given)."""
         lim = self.lim if lim is None else lim
         P = np.atleast_2d(np.asarray(P, np.float64))
-        _, i = self.tree.query(P[:, :2])
-        d = P[:, :2] - self.C[i, :2]
-        n = np.c_[-self.t[i, 1], self.t[i, 0]]
-        s = self.s[i] + (d * self.t[i]).sum(1)
-        lat = (d * n).sum(1)
+        s, lat = self.source(P)
         # (the route's height at s, not at its nearest 1 m sample: that stepped
         # every metre on a grade, up to 5 cm at 10 %: ridges across the bent
         # road a metre apart, seen in a drive as waves)
