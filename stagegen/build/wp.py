@@ -157,7 +157,7 @@ class WPConfig:
     # environment's plain road material with the game's road UV layout (its
     # wheel lines follow our corners), instead of the real road bent onto it
     synthetic_own_road: bool = True
-    # m of verge drawn with the road material's roadside band (None: synth.VERGE_M on gravel, 0 on tarmac and snow)
+    # m of verge drawn along the road (None: synth.VERGE_M on gravel and tarmac with a shoulder material, 0 on snow)
     synthetic_road_verge: float | None = None
     debug_offset: tuple | None = None  # test builds: explicit placement offset (m)
 
@@ -649,11 +649,15 @@ def env_road_material(fs, mesh_path: str) -> str | None:
     ...), as a /Game path: the track meshes' own are per tile, their masks
     placed by position. None if there is none."""
     env = None
-    for imp in Package(fs.read(mesh_path)).imported_package_names():
-        m = re.match(r"(/Game/Environments/[^/]+)/", str(imp))
-        if m:
-            env = m.group(1)
-            break
+    m = re.match(r"(/Game/Environments/[^/]+)/", mesh_path)  # (or a material of the environment)
+    if m:
+        env = m.group(1)
+    else:
+        for imp in Package(fs.read(mesh_path)).imported_package_names():
+            m = re.match(r"(/Game/Environments/[^/]+)/", str(imp))
+            if m:
+                env = m.group(1)
+                break
     if env is None:
         return None
     pat = re.compile(
@@ -681,6 +685,23 @@ def env_road_material(fs, mesh_path: str) -> str | None:
         return None
     best = min(cands, key=lambda p: (len(p), p))
     return "/Game/" + best[len("acr/Content/") : -len(".uasset")]
+
+
+def env_shoulder_material(fs, road_material: str | None) -> str | None:
+    """The shoulder material next to an environment's plain road
+    material (/Game/Environments/<env>/AsphaltMaterial/MI_..., see
+    env_road_material): the real tarmac stages' road meshes have a strip of
+    it along their edges (MI_BolleneAsphalt1SideFirstChildOuter,
+    MI_SisteronFirstChildRoadside, ...). None if there is none."""
+    if not road_material or "/Environments/" not in road_material:
+        return None
+    folder = "acr/Content/" + road_material[len("/Game/") :].rsplit("/", 1)[0] + "/"
+    names = [p[len(folder) : -len(".uasset")] for p in fs.index if p.startswith(folder) and p.endswith(".uasset")]
+    for want in ("SideFirstChildOuter", "FirstChildRoadside", "RoadsideParent", "SideFirstChildInner", "SideInner"):
+        hit = sorted(n for n in names if n.startswith("MI_") and n.endswith(want))
+        if hit:
+            return road_material.rsplit("/", 1)[0] + "/" + min(hit, key=len)
+    return None
 
 
 def _is_rvt(n: str, level: str) -> bool:
@@ -3382,29 +3403,41 @@ def build_wp_stage(
                 from .synth import road_uvs
 
                 own_mat = env_road_material(fs, any_[0]) if any_ else None
+                if own_mat is None and road_mat:  # (meshes with only the placeholder: Bollene)
+                    own_mat = env_road_material(fs, road_mat)
                 real_col = mesh_color(bent_road_paths[0]) if bent_road_paths else road_col
-                # the road and its first VERGE_M m of verge (the road
-                # material's roadside band frays the gravel into the grass
-                # there), the rest of the terrain in the terrain's
+                # the road and VERGE_M m of verge, the rest of the terrain
+                # in the terrain's
                 from .synth import VERGE_M
 
                 hm_ = float(np.median(np.atleast_1d(synth_bend.get("half", 3.5))))
-                # only on gravel: a tarmac material's roadside band is more
-                # asphalt (Bollene: asphalt down into the ditch), a snow
-                # track's drew a pattern of triangles (Fredriksberg)
+                # Gravel: the road material's roadside band frays the gravel
+                # into the grass. Tarmac: its band is more asphalt (Bollene:
+                # asphalt down into the ditch, Sisteron: dark bands); the
+                # environment's shoulder material (MI_...SideFirstChildOuter)
+                # draws the verge instead. Snow: none (its band drew a
+                # pattern of triangles, Fredriksberg).
                 gravel_ = "Gravel" in ((own_mat or road_mat or "").rsplit("/", 1)[-1])
-                vm_ = (VERGE_M if gravel_ else 0.0) if cfg.synthetic_road_verge is None else cfg.synthetic_road_verge
+                shoulder_ = None if gravel_ else env_shoulder_material(fs, own_mat)
+                vm_ = (
+                    (VERGE_M if gravel_ or shoulder_ else 0.0)
+                    if cfg.synthetic_road_verge is None
+                    else cfg.synthetic_road_verge
+                )
                 verge_ = st0_.terrain_lat <= hm_ + vm_ + 1e-6 if vm_ > 0 else np.zeros(len(st0_.terrain_t), bool)
                 Vr_ = np.vstack([st0_.road_v, st0_.terrain_v])
-                Tr_ = np.r_[st0_.road_t, st0_.terrain_t[verge_] + len(st0_.road_v)]
+                uvr_ = road_uvs(Vr_, new_cl, synth_bend.get("half", 3.5))
+                T_verge = st0_.terrain_t[verge_] + len(st0_.road_v)
                 up_section(
                     Vr_,
-                    Tr_,
-                    road_uvs(Vr_, new_cl, synth_bend.get("half", 3.5)),
+                    st0_.road_t if shoulder_ else np.r_[st0_.road_t, T_verge],
+                    uvr_,
                     own_mat or road_mat,
                     color=real_col,
                     wrap_u=False,
                 )
+                if shoulder_ and len(T_verge):
+                    up_section(Vr_, T_verge, uvr_, shoulder_, color=real_col, wrap_u=False)
                 for p_ in bent_road_paths:
                     mpk = Package(fs.read(p_))
                     mi = mesh_export_index(mpk)
@@ -3413,7 +3446,9 @@ def build_wp_stage(
                 up_section(st0_.terrain_v, st0_.terrain_t[~verge_], st0_.terrain_uv, terr_mat)
                 rep.checks.append(
                     f"synthetic ground: own road ({(own_mat or road_mat or '-').rsplit('/', 1)[-1]}, the game's road "
-                    f"UV layout); {len(bent_road_paths)} bent real road meshes show nothing"
+                    f"UV layout"
+                    + (f"; shoulders {shoulder_.rsplit('/', 1)[-1]}" if shoulder_ else "")
+                    + f"); {len(bent_road_paths)} bent real road meshes show nothing"
                 )
             else:
                 T_r, rows_r = st0_.road_t, st0_.road_row
