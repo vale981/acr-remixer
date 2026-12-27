@@ -994,13 +994,16 @@ def road_strip(
     blend_to: float | None = None,
     section=None,
     section_lat: tuple[float, float] = (22.0, 32.0),
+    section_beyond_road: bool = False,
 ) -> Strip:
     """Road and terrain along centreline `cl` (N, 3) in metres, running on
     `extend` m straight past both ends (the start and finish areas reach beyond
     the route's ends). section(s (R,), lat (R, C)) -> height above the route
     line (NaN where it has none): a real cross-section (camber, verges,
     ditches) out to section_lat[0], fading into the generated one by
-    section_lat[1]; s is the distance along `cl`."""
+    section_lat[1]; s is the distance along `cl`. section_beyond_road: those
+    offsets count from the road's edge (each row's half width), not the
+    route line."""
     cl = np.asarray(cl, np.float64)
     cl_in = cl  # before the extension: the per-point widths refer to it
     if extend > 0:
@@ -1118,7 +1121,8 @@ def road_strip(
                 den[:, cols_], 1e-9
             )
         cover = np.clip((den - 0.5) / 0.4, 0.0, 1.0)
-        w = np.clip((section_lat[1] - np.abs(Lw)) / max(section_lat[1] - section_lat[0], 1e-6), 0.0, 1.0)
+        edge_ = hw_rows[:, None] if section_beyond_road else 0.0
+        w = np.clip((section_lat[1] + edge_ - np.abs(Lw)) / max(section_lat[1] - section_lat[0], 1e-6), 0.0, 1.0)
         w = w * w * (3 - 2 * w) * cover * cover * (3 - 2 * cover)
         w = w * (1.0 - squeeze)  # squeezed rows: the real section gives way to the ground at the edge too
         Z = (1 - w) * Z + w * (C[:, None, 2] + Ds)

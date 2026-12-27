@@ -231,6 +231,10 @@ PCG_FOREST = ("PCGPartitionActor", "PCGPartitionGridActor")
 BEND_LAT_M = 22.5
 # m: the bent road keeps a verge this wide beyond its lane; its lay-bys beyond go
 LAYBY_VERGE_M = 2.0
+# the strip copies the real cross-section to 1 m past that verge, then fades
+# into its own verge, ditch and bank by 6 m more: copied out to 22 m, the
+# lay-bys' flat gravel aprons came out as flat bare grass bands
+SECTION_KW = {"section_lat": (LAYBY_VERGE_M + 1.0, LAYBY_VERGE_M + 7.0), "section_beyond_road": True}
 # synthetic stages: the strip's terrain has run into the surrounding ground
 # (and its hillsides) by this far from the route
 SYNTH_BLEND_TO_M = 70.0
@@ -1666,10 +1670,11 @@ def build_wp_stage(
                     rep.checks.append(
                         f"synthetic ground: the real road's half width "
                         f"{np.nanmin(hw_real):.1f}-{np.nanmax(hw_real):.1f} m (median {np.nanmedian(hw_real):.1f} m); "
-                        f"its cross-section (camber, verges) out to 22 m"
+                        f"its cross-section (camber, verges) to {SECTION_KW['section_lat'][1]:.0f} m past the road"
                     )
         synth_strips = [
-            road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, section=synth_section) for k_ in range(3)
+            road_strip(new_cl, half_road=half_, reach=150.0, step=2.0 * 2**k_, section=synth_section, **SECTION_KW)
+            for k_ in range(3)
         ]
         synth_bend["half"] = half_
         synth_bend["section"] = synth_section
@@ -1703,7 +1708,13 @@ def build_wp_stage(
             # strip stand on them
             H0 = grid_surface(new_cl, ground_field(new_cl, relief=cfg.synthetic_relief))
             st0 = road_strip(
-                new_cl, half_road=half_, reach=150.0, ground=H0, blend_to=SYNTH_BLEND_TO_M, section=synth_section
+                new_cl,
+                half_road=half_,
+                reach=150.0,
+                ground=H0,
+                blend_to=SYNTH_BLEND_TO_M,
+                section=synth_section,
+                **SECTION_KW,
             )
             cl_s = arclength(new_cl)
             mid_ = new_cl[(cl_s >= a_s) & (cl_s <= b_s)]
@@ -2908,6 +2919,7 @@ def build_wp_stage(
                 ground=H_tiles,
                 blend_to=SYNTH_BLEND_TO_M,
                 section=synth_bend["section"],
+                **SECTION_KW,
             )
             for k_ in range(3)
         ]
