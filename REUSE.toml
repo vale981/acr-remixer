@@ -16,6 +16,7 @@ path = [
     "FINDINGS.md",
     "REUSE.toml",
     "docs/gui-*.png",
+    "docs/demo/*-map.png",
     "docs/release-notes/**",
     "stagegen/build/empty_mod.pak",
 ]
@@ -25,7 +26,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # screenshots of the game: the game content shown is not ours
 [[annotations]]
-path = ["docs/ingame-forest.jpg", "docs/tour.jpg", "docs/tour-mix.jpg"]
+path = ["docs/ingame-forest.jpg", "docs/tour.jpg", "docs/tour-mix.jpg", "docs/demo/*.jpg"]
 precedence = "override"
 SPDX-FileCopyrightText = [
     "Kunos Simulazioni / the publisher of Assetto Corsa Rally (game content shown)",
