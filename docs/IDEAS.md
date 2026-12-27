@@ -475,3 +475,13 @@ Estimate: weeks after a successful feasibility test.
   to real rally stages, e.g. rally-maps.com (check its terms for automated
   use first; only aggregate numbers would be kept) or OpenStreetMap's
   rally stage relations (ODbL).
+- **Regenerate from inside the game:** a hotkey (UE4SS Lua mod, like
+  tools/ue4ss/StageTest) on a generated stage starts the backend in the
+  background with the stage's settings and a new seed, shows "building..."
+  and, once the build is done, restarts the game straight into the new
+  stage (the direct launch the camera tours use). A new seed is a new level
+  name, so the loaded stage is never replaced. Costs a build plus a game
+  load; needs UE4SS (the GUI would offer to install it). Later, faster
+  builds (the base level's cut cached between seeds) matter more than
+  skipping the restart; mounting the new container in the running game
+  would need a C++ mod.
