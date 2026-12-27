@@ -1513,7 +1513,7 @@ impl App {
                     format!("{:.2}", p.gen_follow),
                     "--road-model".into(),
                     {
-                        let rm = road_model_text(p);
+                        let rm = road_model_text(&p);
                         if rm.is_empty() {
                             "real".to_string()
                         } else {
@@ -2733,7 +2733,7 @@ fn main() -> eframe::Result<()> {
 mod tests {
     use super::{
         append_piece_to_sequence, build_dir, code_levels, forward_pipe_lines, norm_code,
-        parse_source_preview, short_level, Prefs, SourcePiece,
+        parse_source_preview, road_model_text, short_level, Prefs, SourcePiece,
     };
 
     #[test]
