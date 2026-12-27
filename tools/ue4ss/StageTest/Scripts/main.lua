@@ -163,6 +163,8 @@ local function step()
         pcall(function() console("shot") end)
         print(string.format("[StageTest] at %s want=(%.0f, %.0f) cam=%s\n", points[i][1],
             points[i][2] / 100, points[i][3] / 100, cam_text()))
+        -- and the meshes on the view line (as F4), for what shows in each shot
+        if StageTestProbeBounds then pcall(StageTestProbeBounds) end
         state, t = "shot", 0
     elseif state == "shot" and t >= 3 then              -- host grabs within 0.75 s
         state = "move"
@@ -464,7 +466,9 @@ local function probe_bounds()
     local f = kml:GetForwardVector(cm:GetCameraRotation())
     local hits = {}
     for _, comp in ipairs(FindAllOf("StaticMeshComponent") or {}) do
-        if comp:IsValid() and comp:IsVisible() then
+        -- (foliage and grass instances: their boxes span whole cells)
+        local cls = comp:IsValid() and comp:GetClass():GetFName():ToString() or ""
+        if comp:IsValid() and comp:IsVisible() and not cls:find("Instanced") and not cls:find("Grass") then
             local o, e, r = {}, {}, {}
             ksl:GetComponentBounds(comp, o, e, r)
             -- slab test of the ray against the box (cm)
@@ -487,13 +491,14 @@ local function probe_bounds()
     end
     table.sort(hits, function(x, y) return x[1] < y[1] end)
     print(string.format("[StageTest] bounds from %.0f %.0f %.0f: %d meshes on the view line\n", a.X, a.Y, a.Z, #hits))
-    for i = 1, math.min(#hits, 12) do
+    for i = 1, math.min(#hits, 25) do
         local t, comp, e = hits[i][1], hits[i][2], hits[i][3]
         local mesh = comp.StaticMesh
         print(string.format("[StageTest] bounds %5.0f m: %s | %s | box %.0fx%.0fx%.0f m\n", t / 100,
             comp:GetFullName(), mesh and mesh:IsValid() and mesh:GetFullName() or "?", e.X / 50, e.Y / 50, e.Z / 50))
     end
 end
+StageTestProbeBounds = probe_bounds -- (the tour's step, defined above, calls it after each shot)
 RegisterKeyBind(Key.F4, function() ExecuteInGameThread(function()
     local ok, err = pcall(probe_bounds)
     if not ok then print("[StageTest] bounds: " .. tostring(err) .. "\n") end
