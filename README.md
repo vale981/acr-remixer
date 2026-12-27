@@ -167,11 +167,13 @@ ruts, edges and kerbs), bent onto them.
   ones the co-driver calls; default 1) and *jumps per km* (default 0). The
   build log shows what came out: corners per km and by severity, hairpins,
   straights, crests and jumps, climb and descent, the steepest grade.
-  The road's surface (ruts, verges) is the stage's own real road bent onto
-  the new one, so where the real road has a corner the generated one turns
-  the same way too (its radius varied): the character shapes the road in
-  between. *Follow the real corners* (1 by default) loosens that: at 0 the
-  curves are free, and the ruts may cut across them.
+  The generated road and the ground around it are drawn as the stage's own
+  geometry (procedural mesh sections, the method of ACRMapGenerator), in
+  the location's road and ground materials: the wheel lines follow the
+  generated corners. *Follow the real corners* matters only with the older
+  bent real road (`--cfg synthetic_own_road=False`): there the generated
+  road turns where the real one does, so its ruts run with the corners
+  (1 by default; 0: free curves, the ruts may cut across them).
 - **Corners from the real stages** (on by default, `--road-model real`):
   the straights and corners are drawn from the real stages of the same
   rally (each corner's real shape, the real straights between corners,

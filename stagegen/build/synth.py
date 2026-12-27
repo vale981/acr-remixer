@@ -689,6 +689,41 @@ def ground_tiles(
     return tiles
 
 
+def road_uvs(V: np.ndarray, cl: np.ndarray, half) -> list[np.ndarray]:
+    """UV0-UV3 (each (N, 2)) for road vertices V (N, 3) along route cl, in
+    the layout of the game's own road meshes (measured on Hafren South's by
+    ACRMapGenerator, icq4ever): UV0 a tiling 2.0 m across x 3.6 m along per
+    repeat; UV1 U across the road 0.25-0.75 edge to edge (the roadsides the
+    rest), V 7.2 m along; UV2/UV3 the driven line's coordinates, U 0.5 -/+
+    across / 5.5 m, V 100 m along (the materials' wheel lines and loose
+    gravel go by these). half: the road's half width, one value or one per
+    point of cl."""
+    from scipy.spatial import cKDTree
+
+    C = resample(np.asarray(cl, np.float64), 1.0)
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C[:, :2], axis=0), axis=1))]
+    t = np.gradient(C[:, :2], axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    n = np.c_[-t[:, 1], t[:, 0]]
+    hw = np.atleast_1d(np.asarray(half, np.float64))
+    if hw.size > 1:
+        s_in = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.asarray(cl)[:, :2], axis=0), axis=1))]
+        hw = np.interp(s, s_in, np.resize(hw, len(s_in)))
+    else:
+        hw = np.full(len(s), float(hw[0]))
+    _, i = cKDTree(C[:, :2]).query(np.asarray(V)[:, :2])
+    d = np.asarray(V)[:, :2] - C[i, :2]
+    along = s[i] + (d * t[i]).sum(1)
+    across = (d * n[i]).sum(1)
+    w = 2.0 * np.maximum(hw[i], 0.5)
+    return [
+        np.c_[across / 2.0, along / 3.6],
+        np.c_[np.clip(0.5 + 0.5 * across / w, 0.0, 1.0), along / 7.2],
+        np.c_[0.5 - across / 5.5, along / 100.0],
+        np.c_[0.5 + across / 5.5, along / 100.0],
+    ]
+
+
 def keep_under(tiles, pts: np.ndarray, margin: float = 0.3, rounds: int = 4) -> int:
     """Lower ground tile triangles that come within `margin` m of points
     (N, 3) above them (a road's vertices): all three corners of such a

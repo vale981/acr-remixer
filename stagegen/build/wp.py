@@ -153,6 +153,10 @@ class WPConfig:
     # as procedural mesh sections (procmesh.py); the refilled template tile
     # meshes only write the ground colours (runtime virtual texture)
     synthetic_procmesh: bool = True
+    # synthetic stages (with synthetic_procmesh): our own road all along, in the
+    # environment's plain road material with the game's road UV layout (its
+    # wheel lines follow our corners), instead of the real road bent onto it
+    synthetic_own_road: bool = True
     debug_offset: tuple | None = None  # test builds: explicit placement offset (m)
 
 
@@ -630,6 +634,40 @@ def _mesh_prefix(meshes, level: str) -> str:
         f.group(1).decode() for m in meshes if (f := re.match(rb"SM_(.*?)Track\d{4}", m.soft_sub.rsplit(b".", 1)[-1]))
     )
     return fams.most_common(1)[0][0] if fams else level
+
+
+_ROAD_MI_VARIANT = re.compile(
+    r"Side|Child|Parent|patches|Patches|Track\d|Inner|Outer|Simple|Crossroad|Drainage|Flat|NoBorder|Intersection|Roadside"
+)
+
+
+def env_road_material(fs, mesh_path: str) -> str | None:
+    """The plain road material of the environment a track mesh comes from
+    (MI_WalesS4HafrenSouthGravelRoad1, MI_ElatiaGravel1, MI_MunsterAsphalt1,
+    ...), as a /Game path: the track meshes' own are per tile, their masks
+    placed by position. None if there is none."""
+    env = None
+    for imp in Package(fs.read(mesh_path)).imported_package_names():
+        m = re.match(r"(/Game/Environments/[^/]+)/", str(imp))
+        if m:
+            env = m.group(1)
+            break
+    if env is None:
+        return None
+    root = "acr/Content/" + env[len("/Game/") :] + "/"
+    pat = re.compile(
+        r"(Gravel|Asphalt|Road|Snow)Material[^/]*/(MI_[A-Za-z0-9]*?(Gravel|Asphalt|Alphalt|Snow)\w*?\d)\.uasset$"
+    )
+    cands = []
+    for p in fs.index:
+        if p.startswith(root):
+            m = pat.search(p[len(root) :])
+            if m and not _ROAD_MI_VARIANT.search(m.group(2)):
+                cands.append(p)
+    if not cands:
+        return None
+    best = min(cands, key=lambda p: (len(p), p))
+    return "/Game/" + best[len("acr/Content/") : -len(".uasset")]
 
 
 def _is_rvt(n: str, level: str) -> bool:
@@ -2965,6 +3003,7 @@ def build_wp_stage(
         # warped in place (their material and masks match their UVs), anything
         # outside the stretch or beyond the verge hidden; their other meshes empty
         n_bent = 0
+        bent_road_paths: list = []  # the bent real road's meshes (shown unless synthetic_own_road)
         n_sliver = [0]
         n_apron = [0]  # lay-by triangles cut away (keep_bent)
         bent_road_tris: list = []  # the bent road meshes' LOD0 triangles (world m)
@@ -3069,6 +3108,7 @@ def build_wp_stage(
                 nb, _ = warp_payload(nb, lambda P, pv_=pv_, bend_=bend_: bend_((P + pv_) / 100)[0] * 100 - pv_)
                 new_pkgs[p_] = rewrite_package(mpk, {mi: nb})
                 n_bent += 1
+                bent_road_paths.append(p_)
                 P_, t_ = lod0_mesh(nb)
                 bent_road_tris.append(((P_ + pv_) / 100)[t_])
         if "range" in synth_bend:
@@ -3227,12 +3267,15 @@ def build_wp_stage(
             road_col = mesh_color(any_[0]) if any_ else 0xFFFFFFFF
             terr_col = mesh_color(any_[1]) if any_ else 0xFFFFFFFF
 
-            def up_section(V, T, uv, mat):
-                color = road_col if mat == road_mat else terr_col
+            def up_section(V, T, uv, mat, color=None, wrap_u=True):
+                """uv: one (N, 2) array for every channel, or a list of up to
+                four, one per channel (UV0-UV3)."""
+                color = (road_col if mat == road_mat else terr_col) if color is None else color
+                uvs = [np.asarray(u, np.float64) for u in (uv if isinstance(uv, list) else [uv] * 4)]
                 V = np.asarray(V, np.float64)
                 T = np.asarray(T, np.int64).reshape(-1, 3)
                 used, inv = np.unique(T, return_inverse=True)
-                V, T, uv = V[used], inv.reshape(-1, 3), np.asarray(uv)[used]
+                V, T, uvs = V[used], inv.reshape(-1, 3), [u[used] for u in uvs]
                 # faces up whatever order the triangles came in; the game
                 # draws counter-clockwise from the normal's side
                 A_ = V[T]
@@ -3252,29 +3295,66 @@ def build_wp_stage(
                 for c_ in range(len(keys_)):
                     Tc = T[which_.ravel() == c_]
                     used_c, inv_c = np.unique(Tc, return_inverse=True)
-                    uv_c = np.asarray(uv)[used_c]
+                    # UVs near zero by whole repeats (the component keeps them
+                    # as 16-bit floats: far from zero the textures streak;
+                    # ACRMapGenerator's UvWrap); across the road U is a
+                    # position, not a repeat: kept there
+                    uv_c = []
+                    for u in uvs:
+                        u = u[used_c].copy()
+                        u[:, 1] -= np.floor(u[:, 1].min())
+                        if wrap_u:
+                            u[:, 0] -= np.floor(u[:, 0].min())
+                        uv_c.append(u)
                     trigger_sections.append(
                         (
                             Section(
                                 V[used_c] * 100,
                                 inv_c.ravel(),
                                 nrm=N_[used_c],
-                                uv=uv_c,
+                                uv=uv_c[0],
                                 color=color,
-                                extra_uv=[uv_c, uv_c, uv_c],  # as the templates: every channel the same
+                                extra_uv=uv_c[1:],
                             ),
                             mat,
                         )
                     )
 
             st0_ = synth_strips[0]
-            T_r, rows_r = st0_.road_t, st0_.road_row
-            if "range" in synth_bend:  # the bent real road shows there instead
-                s_row = rows_r * 2.0 - 40.0
-                T_r = T_r[~((s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1]))]
-            if len(T_r):
-                up_section(st0_.road_v, T_r, st0_.road_uv, road_mat)
-            up_section(terr_v_under[0], st0_.terrain_t, st0_.terrain_uv, terr_mat)
+            if cfg.synthetic_own_road:
+                # our own road all along, in the environment's plain road
+                # material with the game's road UV layout; the bent real
+                # road's meshes show nothing (the strip lies where they were)
+                from .synth import road_uvs
+
+                own_mat = env_road_material(fs, any_[0]) if any_ else None
+                real_col = mesh_color(bent_road_paths[0]) if bent_road_paths else road_col
+                up_section(
+                    st0_.road_v,
+                    st0_.road_t,
+                    road_uvs(st0_.road_v, new_cl, synth_bend.get("half", 3.5)),
+                    own_mat or road_mat,
+                    color=real_col,
+                    wrap_u=False,
+                )
+                for p_ in bent_road_paths:
+                    mpk = Package(fs.read(p_))
+                    mi = mesh_export_index(mpk)
+                    b_ = mpk.export_bytes(mpk.exports[mi])
+                    new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
+                up_section(st0_.terrain_v, st0_.terrain_t, st0_.terrain_uv, terr_mat)
+                rep.checks.append(
+                    f"synthetic ground: own road ({(own_mat or road_mat or '-').rsplit('/', 1)[-1]}, the game's road "
+                    f"UV layout); {len(bent_road_paths)} bent real road meshes show nothing"
+                )
+            else:
+                T_r, rows_r = st0_.road_t, st0_.road_row
+                if "range" in synth_bend:  # the bent real road shows there instead
+                    s_row = rows_r * 2.0 - 40.0
+                    T_r = T_r[~((s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1]))]
+                if len(T_r):
+                    up_section(st0_.road_v, T_r, st0_.road_uv, road_mat)
+                up_section(terr_v_under[0], st0_.terrain_t, st0_.terrain_uv, terr_mat)
             for V_g, T_g, uv_g in g_final:
                 up_section(V_g, T_g, uv_g, terr_mat)
             # The templates stay filled but draw only into the runtime virtual
