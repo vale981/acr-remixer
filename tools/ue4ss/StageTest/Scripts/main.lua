@@ -484,7 +484,7 @@ local function probe_bounds()
                 end
             end
             -- skip the huge (sky, backdrop) boxes: their size says nothing
-            if t0 <= t1 and math.max(e.X, e.Y) < 50000 then
+            if t0 <= t1 and (math.max(e.X, e.Y) < 50000 or StageTestBigBoxes) then
                 hits[#hits + 1] = { t0, comp, e }
             end
         end
@@ -499,6 +499,10 @@ local function probe_bounds()
     end
 end
 StageTestProbeBounds = probe_bounds -- (the tour's step, defined above, calls it after each shot)
+-- ../bigboxes.txt present: list the huge boxes too (backdrop, sky, filler)
+local bb_ = io.open(here .. "../bigboxes.txt", "r")
+StageTestBigBoxes = bb_ ~= nil
+if bb_ then bb_:close() end
 RegisterKeyBind(Key.F4, function() ExecuteInGameThread(function()
     local ok, err = pcall(probe_bounds)
     if not ok then print("[StageTest] bounds: " .. tostring(err) .. "\n") end
