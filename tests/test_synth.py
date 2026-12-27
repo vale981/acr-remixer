@@ -215,6 +215,9 @@ def test_character_tag_in_the_stage_name():
     assert _char_tag(N(straights="10-60", alternate=0.8, hills=1.0, crests=None)) == "XFE3115C1"
     assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, jumps=1.0)) == "X1B99877C"
     assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, follow=0.0)) == "XF0F1A52D"
+    # the road model is the default: no tag; the simple generator has one (the GUI pins the same)
+    assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, road_model="real")) == ""
+    assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, road_model="simple")) == "XF4808EB4"
 
 
 def test_pacenotes_in_the_games_words():

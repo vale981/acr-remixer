@@ -125,6 +125,8 @@ struct Prefs {
     gen_jumps: f32,
     /// generated road: how closely its corners follow the bent real road's (`--follow`)
     gen_follow: f32,
+    /// generated road: straights and corners from the location's real stages (`--road-model real`)
+    gen_real_roads: bool,
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -189,6 +191,7 @@ impl Default for Prefs {
             gen_crests: 1.0,
             gen_jumps: 0.0,
             gen_follow: 1.0,
+            gen_real_roads: true,
             forest: true,
             grass: true,
             foliage: true,
@@ -325,6 +328,10 @@ fn char_text(p: &Prefs) -> String {
     if format!("{:.2}", p.gen_follow) != "1.00" {
         // (likewise)
         t.push_str(&format!("|F{:.2}", p.gen_follow));
+    }
+    if !p.gen_real_roads {
+        // the generator before the road model
+        t.push_str("|Msimple");
     }
     t
 }
@@ -1472,6 +1479,8 @@ impl App {
                     format!("{:.1}", p.gen_jumps),
                     "--follow".into(),
                     format!("{:.2}", p.gen_follow),
+                    "--road-model".into(),
+                    if p.gen_real_roads { "real" } else { "simple" }.into(),
                 ]);
             }
         } else {
@@ -2156,6 +2165,12 @@ impl eframe::App for App {
                                 "The road surface is the real road's, bent: its ruts run with the real corners. \
                                  1: corners where the real ones are (the default); 0: free curves, the ruts may cut across them",
                             );
+                            ui.checkbox(&mut p.gen_real_roads, "corners from the real stages")
+                                .on_hover_text(
+                                    "Straights and corners taken from this location's real stages (their shapes, \
+                                     lengths and how often they change direction); the corner mix picks their severities. \
+                                     Off: the simple generator (straights from the range above)",
+                                );
                         });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
@@ -2801,6 +2816,13 @@ mod tests {
             ..q
         };
         assert!(build_dir(&f, 1).ends_with("WalesS4HafrenSouth_gen1L3000XF0F1A52D"));
+        // the simple generator likewise: XF4808EB4 = "25-160|0.70|1.00|1.0|Msimple"
+        let m = Prefs {
+            gen_follow: 1.0,
+            gen_real_roads: false,
+            ..f
+        };
+        assert!(build_dir(&m, 1).ends_with("WalesS4HafrenSouth_gen1L3000XF4808EB4"));
     }
 
     fn lines(input: &[u8]) -> Vec<String> {

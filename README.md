@@ -172,6 +172,12 @@ ruts, edges and kerbs), bent onto them.
   the same way too (its radius varied): the character shapes the road in
   between. *Follow the real corners* (1 by default) loosens that: at 0 the
   curves are free, and the ruts may cut across them.
+- **Corners from the real stages** (on by default, `--road-model real`):
+  the straights and corners are drawn from the real stages of the same
+  rally (each corner's real shape, the real straights between corners,
+  how often the real roads change direction), learnt from your install at
+  build time; the corner sliders pick their severities. Off, the simple
+  generator uses the *Straights* and *change direction* settings above.
 - **Land around the road:** 0 a flat valley floor, 1 the default
   hillsides and hills, 2 twice as hilly (`--relief`).
 - **Forest along the road:** 0 open land, 1 the default forest, 1.5 dense

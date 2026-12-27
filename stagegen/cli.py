@@ -174,6 +174,8 @@ def _char_tag(a) -> str:
         text += f"|J{ch.jumps:.1f}"
     if f"{ch.follow:.2f}" != "1.00":  # (likewise)
         text += f"|F{ch.follow:.2f}"
+    if getattr(a, "road_model", "real") == "simple":  # the generator before the road model
+        text += "|Msimple"
     return "" if text == "25-160|0.70|1.00|1.0" else "X" + _fnv_tag(text)
 
 
@@ -224,7 +226,7 @@ def _out_dir(a) -> str:
     )
 
 
-def _synthetic_middle(a, best, src_points=None):
+def _synthetic_middle(a, best, src_points=None, model=None):
     """Start piece, a generated road of a.synthetic_middle m, finish piece:
     the finish piece's state gets a new rigid transform (turned about its
     entry and moved to the generated road's end), the layout is the three
@@ -251,7 +253,8 @@ def _synthetic_middle(a, best, src_points=None):
 
     h0, g0 = dir_at(A, True)
     h1, g1 = dir_at(B, False)
-    mix = corner_mix(getattr(a, "corners", "") or "")
+    # none asked for: the road model's own shares (the simple generator: its default mix)
+    mix = corner_mix(a.corners) if (getattr(a, "corners", "") or "").strip() else None
     follow = None
     if src_points is not None:
         # the real road bent onto the generated one (the build's Bend): the
@@ -277,6 +280,7 @@ def _synthetic_middle(a, best, src_points=None):
         notes=getattr(a, "pacenotes", "") or None,
         character=_character(a),
         follow=follow,
+        model=model,
     )
     print("generated road: " + stats_line(road_stats(mid)), flush=True)
     he, _ = dir_at(mid, True)
@@ -455,7 +459,13 @@ def _build_wp(a, paks: str) -> int:
     from .tiles import smooth_layout_points
 
     if getattr(a, "synthetic_middle", 0):
-        layout, shears = _synthetic_middle(a, best, st.points)
+        model = None
+        if getattr(a, "road_model", "real") == "real" and not getattr(a, "pacenotes", ""):
+            from .build.roadmodel import model_for
+
+            model = model_for(fs, a.level)
+            print("road model: " + model.stats(), flush=True)
+        layout, shears = _synthetic_middle(a, best, st.points, model=model)
         regen = {}
     else:
         shears, smoothed = smooth_layout_points(best, cfg)
@@ -1009,6 +1019,14 @@ def main(argv=None):
         help="generated road: how closely its corners follow the real road bent onto it, whose ruts "
         "run with the real corners (1: corners where the real ones are, the default; 0: free curves, "
         "the ruts may cut across them)",
+    )
+    b.add_argument(
+        "--road-model",
+        choices=("real", "simple"),
+        default="real",
+        help="generated road: 'real' draws its straights and corners from the real stages of the location "
+        "(learnt from your install; the corner mix picks their severities), 'simple' from the --straights "
+        "and --alternate ranges (the generator before 2026-12-28)",
     )
     b.add_argument(
         "--code",

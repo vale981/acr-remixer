@@ -341,10 +341,13 @@ def generate_middle(
     notes: str | None = None,
     character: Character | None = None,
     follow: np.ndarray | None = None,
+    model=None,
 ) -> np.ndarray:
     """A generated road from p0 (3,) heading heading0 (rad, x axis = 0) and
     grade grade0: about `length` m of straights and corners (see
-    _curvature_plan), its height a smooth, grade-limited profile ending at
+    _curvature_plan; with `model`, a roadmodel.RoadModel, real stages'
+    straights and corners, the mix choosing their severities, or the
+    model's own shares without one), its height a smooth, grade-limited profile ending at
     end_grade. Layouts that come within `clearance` m of themselves (or of
     the points `avoid`) are rejected and drawn again. Returns (N, 3) every 2 m.
 
@@ -359,12 +362,18 @@ def generate_middle(
     from scipy.spatial import cKDTree
 
     ds = 2.0
+    mix_asked = mix
     mix = mix or DEFAULT_MIX
     ch = character or Character()
     planned = pacenote_plan(notes, ds) if notes else None  # a road written as pacenotes
     for k in range(1 if planned is not None else tries):
         rng = np.random.default_rng(seed * 1000 + k)
-        kap = planned[0] if planned is not None else _curvature_plan(length, rng, mix, ds, ch)
+        if planned is not None:
+            kap = planned[0]
+        elif model is not None:
+            kap = model.plan(length, rng, mix_asked)
+        else:
+            kap = _curvature_plan(length, rng, mix, ds, ch)
         if planned is None and follow is not None and len(follow) and ch.follow > 0:
             kap = _follow_corners(kap, np.asarray(follow, np.float64), rng, ds, ch.follow)
         h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]

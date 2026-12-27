@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 hiro98 (vale981) and the ACR Remixer contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The road model learnt from routes and the roads drawn from it."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from stagegen.build.roadmodel import RoadModel, location_of
+
+
+def _route(parts, ds=1.0):
+    """A route from (length m, curvature 1/m) parts, eased between them."""
+    k = np.concatenate([np.full(int(L / ds), c) for L, c in parts])
+    k = np.convolve(k, np.ones(9) / 9, mode="same")
+    h = np.r_[0.0, np.cumsum(k[:-1] * ds)]
+    xy = np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
+    return np.c_[xy, np.zeros(len(xy))]
+
+
+# straights of 80 m and corners alternating left and right: radius 50 m
+# (severity 3) turning 90 degrees, radius 20 m (severity 1) turning 120
+PARTS = []
+for i in range(12):
+    d = 1 if i % 2 == 0 else -1
+    r, ang = (50.0, np.pi / 2) if i % 3 else (20.0, 2 * np.pi / 3)
+    PARTS += [(80.0, 0.0), (r * ang, d / r)]
+PARTS += [(80.0, 0.0)]
+
+
+def test_corners_straights_and_turns_are_learnt():
+    m = RoadModel.from_routes([_route(PARTS)])
+    assert len(m.corners) == 12
+    assert sorted(set(m.severity.tolist())) == [1, 3]
+    assert (m.severity == 1).sum() == 4
+    assert m.alternate == 1.0  # every corner turns the other way
+    st = np.array([len(s) * m.ds for s in m.straights])
+    assert len(st) == 11 and np.all(np.abs(st - 80) < 25)  # (the corners' ramps eat into them)
+    turns = [np.degrees(c.sum() * m.ds) for c in m.corners]
+    assert all(80 < t < 100 or 110 < t < 130 for t in turns)  # left turning, as profiled
+
+
+def test_drawn_road_keeps_the_learnt_shapes():
+    m = RoadModel.from_routes([_route(PARTS)])
+    k = m.plan(3000.0, np.random.default_rng(1), {1: 1.0})  # hairpin-ish corners only
+    assert len(k) == 1500
+    assert np.abs(k).max() > 1 / 25  # the tight ones (radius ~20 m, varied 10 %)
+    assert np.abs(k).max() < 1 / 15
+    # direction changes: corners alternate as learnt
+    signs = np.sign(k[np.abs(k) > 1 / 40])
+    flips = np.count_nonzero(np.diff(signs))
+    assert flips >= 5
+
+
+def test_location_of():
+    assert location_of("WalesS4HafrenSouth") == "Wales"
+    assert location_of("MonteCarloS2Sisteron") == "MonteCarlo"
+    assert location_of("SwedenS1Vargasen") == "Sweden"
