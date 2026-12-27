@@ -52,6 +52,7 @@ class Collision:
     materials: list[str]  # per mesh: physical material short name
     actors: list[str]  # per mesh: short source actor name
     _box: tuple | None = field(default=None, repr=False)  # (xy min, xy max, of tris) per triangle, for probe
+    _search: tuple | None = field(default=None, repr=False)  # probe's search trees, see search()
 
     def box(self):
         """Per triangle xy bounds, computed once (probe runs ~100 times over
@@ -59,6 +60,30 @@ class Collision:
         if self._box is None or self._box[2] is not self.tris:
             self._box = (self.tris[:, :, :2].min(1), self.tris[:, :, :2].max(1), self.tris)
         return self._box[:2]
+
+    def search(self):
+        """What probe needs per triangle (corners, edge vectors, the 2D
+        determinant) and a search tree of the triangles' centres per size
+        class with its radius, built once: probe runs over 1,000 times a
+        build on the same few collision sets (the real road's surface for its
+        cross-section, the strip's for tree heights), and building trees for
+        each call took 40 % of a build."""
+        if self._search is None or self._search[0] is not self.tris:
+            T = self.tris
+            C = T[:, :, :2].mean(1)
+            rad = np.linalg.norm(T[:, :, :2] - C[:, None, :], axis=2).max(1) if len(T) else np.zeros(0)
+            a, b, c3 = T[:, 0], T[:, 1], T[:, 2]
+            v0, v1 = c3[:, :2] - a[:, :2], b[:, :2] - a[:, :2]
+            den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+            classes = []
+            # size classes, each searched with its own radius (big background
+            # triangles would otherwise make every search huge)
+            for lo_r, hi_r in ((0.0, 2.0), (2.0, 8.0), (8.0, 32.0), (32.0, np.inf)):
+                sel = np.flatnonzero((rad > lo_r) & (rad <= hi_r)) if lo_r else np.flatnonzero(rad <= hi_r)
+                if len(sel):
+                    classes.append((sel, cKDTree(C[sel]), float(rad[sel].max())))
+            self._search = (T, (a, b, c3, v0, v1, den), classes)
+        return self._search[1], self._search[2]
 
 
 def material_names(pk, refs) -> dict[int, str]:
@@ -111,27 +136,10 @@ def probe(col: Collision, Q: np.ndarray, zref: np.ndarray, above: float = 1.5):
     m_out = np.full(len(Q), -1)
     if not len(col.tris) or not len(Q):
         return z_out, m_out
-    T = col.tris
-    # only triangles near the query points
-    lo, hi = Q.min(0) - 1.0, Q.max(0) + 1.0
-    tlo, thi = col.box()
-    near = np.all(thi >= lo, 1) & np.all(tlo <= hi, 1)
-    sel0 = np.flatnonzero(near)
-    T = T[sel0]
-    C = T[:, :, :2].mean(1)
-    rad = np.linalg.norm(T[:, :, :2] - C[:, None, :], axis=2).max(1)
-    a, b, c3 = T[:, 0], T[:, 1], T[:, 2]
-    v0, v1 = c3[:, :2] - a[:, :2], b[:, :2] - a[:, :2]
-    den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+    (a, b, c3, v0, v1, den), classes = col.search()
     zbest = np.full(len(Q), -np.inf)
     mbest = np.full(len(Q), -1)
-    # size classes, each searched with its own radius (big background
-    # triangles would otherwise make every search huge)
-    for lo_r, hi_r in ((0.0, 2.0), (2.0, 8.0), (8.0, 32.0), (32.0, np.inf)):
-        sel = np.flatnonzero((rad > lo_r) & (rad <= hi_r)) if lo_r else np.flatnonzero(rad <= hi_r)
-        if not len(sel):
-            continue
-        tree, R = cKDTree(C[sel]), float(rad[sel].max())
+    for sel, tree, R in classes:
         for q0 in range(0, len(Q), 4000):
             cands = tree.query_ball_point(Q[q0 : q0 + 4000], R, workers=-1)
             lens = np.fromiter((len(cc) for cc in cands), int, len(cands))
@@ -158,7 +166,7 @@ def probe(col: Collision, Q: np.ndarray, zref: np.ndarray, above: float = 1.5):
             qi, ci, zz = qi[last], ci[last], zz[last]
             better = zz > zbest[qi]
             zbest[qi[better]] = zz[better]
-            mbest[qi[better]] = sel0[ci[better]]
+            mbest[qi[better]] = ci[better]
     has = np.isfinite(zbest)
     z_out[has] = zbest[has]
     m_out[has] = mbest[has]
