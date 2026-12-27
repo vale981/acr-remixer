@@ -25,6 +25,21 @@ def test_no_folds_on_smooth_corners():
     assert flipped(st.terrain_v, st.terrain_t) == 0
 
 
+def test_cut_plan_partial_when_the_templates_run_short():
+    from stagegen.build.synth import cut_plan
+
+    st = road_strip(s_curves(), extend=0)
+    nv, nt = len(st.road_v) + len(st.terrain_v), len(st.road_t) + len(st.terrain_t)
+    small = [((nv // 4, nt // 4), (nv // 4, nt // 4))]  # a template for about a quarter
+    try:
+        cut_plan(st, small)
+        raise AssertionError("expected the templates to run short")
+    except ValueError:
+        pass
+    plan = cut_plan(st, small, partial=True)
+    assert len(plan) == 1 and plan[0][0] == 0 and 0 < plan[0][1]
+
+
 def test_road_follows_the_route_and_has_its_width():
     cl = s_curves()
     st = road_strip(cl, half_road=3.5, extend=0)

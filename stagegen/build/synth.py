@@ -952,14 +952,15 @@ def sub_mesh(V, T, uv, rows, r0: int, r1: int):
     return V[used], inv.reshape(-1, 3), uv[used]
 
 
-def cut_plan(strip, caps: list) -> list[tuple[int, int]]:
+def cut_plan(strip, caps: list, partial: bool = False) -> list[tuple[int, int]]:
     """Cut a strip along the route into consecutive row ranges, one per
     template. strip: one Strip, or one per LOD (each LOD's rows twice as far
     apart as the one before); caps[k] = (road caps, terrain caps) of the k-th
     template, each (vertices, triangles) or a list of them per LOD. Every
     LOD must fit (with only LOD0 checked, a template's coarse LODs stayed
     empty and the coarse filler showed through at a distance). Raises
-    ValueError if the templates can't hold the whole strip."""
+    ValueError if the templates can't hold the whole strip, unless partial
+    (the rows that fit, from the start)."""
     strips = strip if isinstance(strip, (list, tuple)) else [strip]
     s0_ = strips[0]
     n_rows = int(max(s0_.road_row.max(), s0_.terrain_row.max())) + 1
@@ -992,7 +993,7 @@ def cut_plan(strip, caps: list) -> list[tuple[int, int]]:
                 hi = mid - 1
         out.append((r0, lo))
         r0 = lo
-    if r0 < n_rows:
+    if r0 < n_rows and not partial:
         raise ValueError(f"templates hold {r0} of {n_rows} cross-section rows")
     return out
 

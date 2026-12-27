@@ -1887,7 +1887,21 @@ def build_wp_stage(
             )
         cands = [c_[:4] for c_ in (clean_ or cands)]
         cands.sort(key=lambda c_: -(c_[3][0][0][1] + c_[3][1][0][1]))
-        plan_ = cut_plan(synth_strips, [(list(c_[3][0][:3]), list(c_[3][1][:3])) for c_ in cands])
+        # (procedural mesh ground: the templates only write the ground
+        # colours into the runtime virtual texture, the strip shows and
+        # collides in full: as much as they hold is enough to build; 4 km
+        # on Hafren South needed more rows than its templates have)
+        plan_ = cut_plan(
+            synth_strips,
+            [(list(c_[3][0][:3]), list(c_[3][1][:3])) for c_ in cands],
+            partial=cfg.synthetic_procmesh,
+        )
+        n_rows_ = int(max(synth_strips[0].road_row.max(), synth_strips[0].terrain_row.max())) + 1
+        if plan_ and plan_[-1][1] < n_rows_:
+            rep.checks.append(
+                f"synthetic ground: the templates hold {plan_[-1][1] * 2} of {n_rows_ * 2} m of the strip; "
+                "beyond, the ground's colours are the backdrop's"
+            )
         for (key_, road_p, terr_p, _caps), rr in zip(cands, plan_):
             synth_fill[key_] = (road_p, terr_p, rr)
         # the surrounding ground: grid tiles in the remaining templates' terrain
