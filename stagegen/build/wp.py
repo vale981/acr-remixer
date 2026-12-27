@@ -3244,6 +3244,41 @@ def build_wp_stage(
             # in the templates' own materials; the templates show nothing
             from .procmesh import Section
 
+            def template_component_materials():
+                """{'Road_': [...], 'Terrain_': [...]}: the material packages
+                the template tiles' mesh components name (their override
+                materials), most used first."""
+                from ..extract.zen import read_name_batch
+
+                tpl0_ = set(synth_fill) | set(synth_ground)
+                found_ = {"Road_": collections.Counter(), "Terrain_": collections.Counter()}
+                for path_ in ws.cells:
+                    d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
+                    if b"Track" not in d_:
+                        continue
+                    pk_ = Package(d_)
+                    ex_ = pk_.exports
+                    names_, _ = read_name_batch(pk_.d, pk_.imported_pkg_names_off)
+                    mat_imp = {}
+                    for i_, v_ in enumerate(pk_.imports):
+                        if (v_ >> 62) == 2:
+                            n_ = names_[(v_ >> 32) & 0x3FFFFFFF]
+                            if n_.startswith("/Game/") and "Material" in n_ and "/Textures/" not in n_:
+                                mat_imp[-(i_ + 1)] = n_
+                    for e_ in ex_:
+                        kind_ = next((k for k in found_ if e_.name.startswith(k)), None)
+                        if kind_ is None or not (0 <= e_.outer < len(ex_)):
+                            continue
+                        m_ = tile_re.match(ex_[e_.outer].name)
+                        if not m_ or tile_key(0, (int(m_.group(1)), int(m_.group(2)))) not in tpl0_:
+                            continue
+                        b_ = pk_.export_bytes(e_)
+                        for off_ in range(0, len(b_) - 3):
+                            r_ = struct.unpack_from("<i", b_, off_)[0]
+                            if r_ in mat_imp:
+                                found_[kind_][mat_imp[r_]] += 1
+                return {k: [m for m, _c in c.most_common()] for k, c in found_.items()}
+
             def game_mat(p_, kind):
                 for imp in Package(fs.read(p_)).imported_package_names():
                     imp = str(imp)
@@ -3261,6 +3296,12 @@ def build_wp_stage(
             any_ = next(iter(list(synth_fill.values()) + list(synth_ground.values())), None)
             road_mat = game_mat(any_[0], "MaterialInstances/") if any_ else None
             terr_mat = game_mat(any_[1], "/TerrainMaterialInstances/") if any_ else None
+            if road_mat is None or terr_mat is None:
+                # (Vargasen, Bollene: the meshes carry only the engine's
+                # placeholder; the tile components set their materials)
+                cm_ = template_component_materials()
+                road_mat = road_mat or next(iter(cm_.get("Road_", [])), None)
+                terr_mat = terr_mat or next(iter(cm_.get("Terrain_", [])), None)
             # the templates' most common vertex colours: their materials read
             # layers from them (white everywhere showed mirror-like puddles
             # and sand)
