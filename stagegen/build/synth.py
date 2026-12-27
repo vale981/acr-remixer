@@ -689,6 +689,41 @@ def ground_tiles(
     return tiles
 
 
+def keep_under(tiles, pts: np.ndarray, margin: float = 0.3, rounds: int = 4) -> int:
+    """Lower ground tile triangles that come within `margin` m of points
+    (N, 3) above them (a road's vertices): all three corners of such a
+    triangle by what it lacks. The grid's triangles are 30 m wide: over a
+    road in a cutting, where the strip is narrow, one rested its corners on
+    both banks and covered the road. Changes the tiles in place; returns
+    the corners lowered."""
+    from .drivecheck import Collision, probe
+
+    P = np.asarray(pts, np.float64)
+    n_low = 0
+    for _ in range(rounds):
+        moved = 0
+        for V, T, _uv in tiles:
+            col = Collision(V[T], np.zeros(len(T), int), np.ones(len(T)), [""], [""])
+            lo, hi = V[:, :2].min(0), V[:, :2].max(0)
+            sel = np.all((P[:, :2] >= lo) & (P[:, :2] <= hi), axis=1)
+            if not sel.any():
+                continue
+            z, tri = probe(col, P[sel, :2], np.full(int(sel.sum()), 1e6), above=0.0)
+            need = z - (P[sel, 2] - margin)
+            bad = np.isfinite(need) & (need > 0)
+            if not bad.any():
+                continue
+            drop = np.zeros(len(V))
+            for t_, d_ in zip(tri[bad], need[bad]):
+                drop[T[t_]] = np.maximum(drop[T[t_]], d_ + 0.05)
+            V[:, 2] -= drop
+            moved += int((drop > 0).sum())
+        n_low += moved
+        if not moved:
+            break
+    return n_low
+
+
 def coarse(V: np.ndarray, uv: np.ndarray, n_side: int, k: int):
     """A ground tile at every k-th grid point (for the template's lower LODs)."""
     idx = np.arange(0, n_side, k)

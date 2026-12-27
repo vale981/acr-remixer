@@ -70,6 +70,20 @@ def vertex_layout(b: bytes, pos_off: int, n: int) -> VertexLayout | None:
         return None
 
 
+def common_color(b: bytes) -> int | None:
+    """The most common vertex colour (packed as stored, BGRA) of a mesh
+    export's first LOD; None if it has none. Materials read it (a layer per
+    channel: grass, mud, puddles): new geometry for a template takes it."""
+    lods = find_lods(b)
+    if not lods:
+        return None
+    lay = vertex_layout(b, lods[0].pos_off, lods[0].n)
+    if lay is None or lay.color_off < 0:
+        return None
+    vals, counts = np.unique(np.frombuffer(b, "<u4", lods[0].n, lay.color_off), return_counts=True)
+    return int(vals[counts.argmax()])
+
+
 def capacity(b: bytes) -> list[tuple[int, int]]:
     """Per LOD: (vertices, triangles) a template can take (the smallest index buffer)."""
     return [(lod.n, min(cnt // (3 * w) for _, cnt, w in lod.index_bufs)) for lod in find_lods(b) if lod.index_bufs]

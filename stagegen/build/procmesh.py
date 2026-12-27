@@ -162,6 +162,10 @@ def _skip_sections(d: bytes, p: int) -> int:
 
 
 _BOOLS = (0, 1, 133, 134, 135, 136, 142, 144)
+# RuntimeVirtualTextures (UPrimitiveComponent): slot 97 on the backdrop's
+# StaticMeshComponents, whose slots run 35 above this class's (relative
+# location 163 / 128, override materials 42 / 7)
+RVT_SLOT = 62
 
 
 def parse_component(d: bytes, start: int = 0) -> tuple[dict, int]:
@@ -184,7 +188,7 @@ def parse_component(d: bytes, start: int = 0) -> tuple[dict, int]:
         elif k == 5:
             for f in r.header():
                 r.p += 8 if f == 2 else 24
-        elif k == 7:
+        elif k in (7, RVT_SLOT):
             (n,) = struct.unpack_from("<i", d, r.p)
             r.p += 4 + 4 * n
         elif k in (128, 129, 130):
@@ -195,14 +199,17 @@ def parse_component(d: bytes, start: int = 0) -> tuple[dict, int]:
     return slots, r.p
 
 
-def build_component(d: bytes, sections: list[Section], materials: list[int] | None = None) -> bytes:
+def build_component(
+    d: bytes, sections: list[Section], materials: list[int] | None = None, rvts: list[int] | None = None
+) -> bytes:
     """The component export `d` with these sections: its body setup and
     attach parent kept, bounds from the sections, made absolute (vertices
     in world cm), visible in game; materials: per-section package indices
-    (imports, negative) for OverrideMaterials."""
+    (imports, negative) for OverrideMaterials; rvts: runtime virtual
+    textures it writes (the ground colours grass and road materials read)."""
     slots, end = parse_component(d)
     for k in slots:
-        if k not in (2, 3, 5, 7, 124, 128, 129, 130, 133, 134, 135, 136, 142, 144):
+        if k not in (2, 3, 5, 7, RVT_SLOT, 124, 128, 129, 130, 133, 134, 135, 136, 142, 144):
             raise ValueError(f"procedural mesh component slot {k}: not handled by the rebuild")
     hdr, body = [], []
 
@@ -226,6 +233,9 @@ def build_component(d: bytes, sections: list[Section], materials: list[int] | No
     if materials:
         hdr.append((7, False))
         body.append(struct.pack("<i", len(materials)) + b"".join(struct.pack("<i", m) for m in materials))
+    if rvts:
+        hdr.append((RVT_SLOT, False))
+        body.append(struct.pack("<i", len(rvts)) + b"".join(struct.pack("<i", m) for m in rvts))
     keep(124)
     for k in (133, 134, 135, 136):
         hdr.append((k, False))

@@ -149,6 +149,9 @@ class WPConfig:
     # test builds: the start trigger's procedural mesh shows a 20 x 8 m wall
     # beside the start (engine default material): geometry as data renders?
     debug_procmesh_wall: bool = False
+    # synthetic stages: the generated road, terrain and surrounding ground as
+    # procedural mesh sections (procmesh.py), not refilled template tile meshes
+    synthetic_procmesh: bool = False
     debug_offset: tuple | None = None  # test builds: explicit placement offset (m)
 
 
@@ -1553,6 +1556,9 @@ def build_wp_stage(
         return keep, NW, yaw
 
     forest_nobox = [0]
+    # (procmesh.Section, material package or None): drawn by the start
+    # trigger's procedural mesh component (see the end of the build)
+    trigger_sections: list = []
     # actor -> [(W, NW, yaw, keep)] of its moved instances: the baked
     # collision shapes (tree trunks) go with them
     shape_moves: dict = {}
@@ -2908,7 +2914,7 @@ def build_wp_stage(
         from .mesh_fill import fill_payload, strip_geom
         from .synth import coarse, road_strip, sub_mesh
 
-        from .synth import grid_surface, ground_field, ground_tiles, strip_inside
+        from .synth import grid_surface, ground_field, ground_tiles, keep_under, strip_inside
 
         # the generated ground field (the hidden filler lies 4 m below it)
         synth_H = ground_field(new_cl, relief=cfg.synthetic_relief)
@@ -2927,6 +2933,9 @@ def build_wp_stage(
             for k_ in range(3)
         ]
         g_final = ground_tiles(new_cl, synth_H, inside=strip_inside(synth_strips[0]))
+        n_under_road = keep_under(g_final, synth_strips[0].road_v)
+        if n_under_road:
+            rep.checks.append(f"synthetic ground: {n_under_road} ground tile corners lowered under the road")
         synth_ground = {k_: (r_, t_, g_final[i_]) for k_, (r_, t_, i_) in synth_ground.items()}
         # every other mesh of a template tile (some tiles have several road and
         # terrain meshes) shows nothing: its actor stands at the origin, so its
@@ -3188,6 +3197,98 @@ def build_wp_stage(
             f"synthetic ground: {n_filled} template meshes filled with the generated road, terrain and "
             f"surrounding ground"
         )
+        if cfg.synthetic_procmesh:
+            # the generated ground as procedural mesh sections instead (no
+            # template's room to fit: all of the strip and every ground tile),
+            # in the templates' own materials; the templates show nothing
+            from .procmesh import Section
+
+            def game_mat(p_, kind):
+                for imp in Package(fs.read(p_)).imported_package_names():
+                    imp = str(imp)
+                    if imp.startswith("/Game/") and kind in imp:
+                        return imp
+                return None
+
+            from .mesh_fill import common_color
+
+            def mesh_color(p_):
+                mpk = Package(fs.read(p_))
+                c_ = common_color(mpk.export_bytes(mpk.exports[mesh_export_index(mpk)]))
+                return 0xFFFFFFFF if c_ is None else c_
+
+            any_ = next(iter(list(synth_fill.values()) + list(synth_ground.values())), None)
+            road_mat = game_mat(any_[0], "MaterialInstances/") if any_ else None
+            terr_mat = game_mat(any_[1], "/TerrainMaterialInstances/") if any_ else None
+            # the templates' most common vertex colours: their materials read
+            # layers from them (white everywhere showed mirror-like puddles
+            # and sand)
+            road_col = mesh_color(any_[0]) if any_ else 0xFFFFFFFF
+            terr_col = mesh_color(any_[1]) if any_ else 0xFFFFFFFF
+
+            def up_section(V, T, uv, mat):
+                color = road_col if mat == road_mat else terr_col
+                V = np.asarray(V, np.float64)
+                T = np.asarray(T, np.int64).reshape(-1, 3)
+                used, inv = np.unique(T, return_inverse=True)
+                V, T, uv = V[used], inv.reshape(-1, 3), np.asarray(uv)[used]
+                # faces up whatever order the triangles came in; the game
+                # draws counter-clockwise from the normal's side
+                A_ = V[T]
+                cz = (A_[:, 1, 0] - A_[:, 0, 0]) * (A_[:, 2, 1] - A_[:, 0, 1]) - (A_[:, 1, 1] - A_[:, 0, 1]) * (
+                    A_[:, 2, 0] - A_[:, 0, 0]
+                )
+                T = np.where((cz > 0)[:, None], T[:, [0, 2, 1]], T)
+                from .procmesh import vertex_normals
+
+                N_ = vertex_normals(V, T.ravel())
+                N_ *= np.where(N_[:, 2:3] < 0, -1.0, 1.0)
+                # in chunks of 300 m (a section of the whole strip, ~49k
+                # vertices, did not show at all; the 4,900-vertex ground
+                # tiles did)
+                cell_ = np.floor(V[T].mean(1)[:, :2] / 300.0).astype(np.int64)
+                keys_, which_ = np.unique(cell_, axis=0, return_inverse=True)
+                for c_ in range(len(keys_)):
+                    Tc = T[which_.ravel() == c_]
+                    used_c, inv_c = np.unique(Tc, return_inverse=True)
+                    uv_c = np.asarray(uv)[used_c]
+                    trigger_sections.append(
+                        (
+                            Section(
+                                V[used_c] * 100,
+                                inv_c.ravel(),
+                                nrm=N_[used_c],
+                                uv=uv_c,
+                                color=color,
+                                extra_uv=[uv_c, uv_c, uv_c],  # as the templates: every channel the same
+                            ),
+                            mat,
+                        )
+                    )
+
+            st0_ = synth_strips[0]
+            T_r, rows_r = st0_.road_t, st0_.road_row
+            if "range" in synth_bend:  # the bent real road shows there instead
+                s_row = rows_r * 2.0 - 40.0
+                T_r = T_r[~((s_row >= synth_bend["range"][0]) & (s_row <= synth_bend["range"][1]))]
+            if len(T_r):
+                up_section(st0_.road_v, T_r, st0_.road_uv, road_mat)
+            up_section(terr_v_under[0], st0_.terrain_t, st0_.terrain_uv, terr_mat)
+            for V_g, T_g, uv_g in g_final:
+                up_section(V_g, T_g, uv_g, terr_mat)
+            n_empty = 0
+            for _k, (road_p, terr_p, _x) in list(synth_fill.items()) + list(synth_ground.items()):
+                for p_ in (road_p, terr_p):
+                    mpk = Package(fs.read(p_))
+                    mi = mesh_export_index(mpk)
+                    b_ = mpk.export_bytes(mpk.exports[mi])
+                    new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
+                    n_empty += 1
+            rep.checks.append(
+                f"synthetic ground: drawn as procedural mesh sections ({len(g_final)} ground tiles; road "
+                f"{road_mat.rsplit('/', 1)[-1] if road_mat else '-'}, terrain "
+                f"{terr_mat.rsplit('/', 1)[-1] if terr_mat else '-'}); {n_empty} template meshes emptied"
+            )
 
     # ---- baked collision
     progress(0.8, "building collision")
@@ -3578,7 +3679,7 @@ def build_wp_stage(
         rep.notes[key] = len(notes)
 
     if cfg.debug_procmesh_wall:
-        from .procmesh import Section, build_component
+        from .procmesh import Section
 
         s_w = arclength(new_cl)
         i_w = int(np.searchsorted(s_w, 30.0))
@@ -3592,9 +3693,29 @@ def build_wp_stage(
         sec_ = Section(
             wall, np.array([0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3]), uv=np.array([[0, 0], [5, 0], [5, 2], [0, 2]])
         )
-        n_wall = 0
+        trigger_sections.append((sec_, None))
+        rep.checks.append(f"debug: procedural mesh wall at {base_.round(1).tolist()}")
+
+    # ---- geometry as data: procedural mesh sections on the start trigger's
+    # component (see procmesh.py), each with its material (None: the
+    # component's own)
+    if trigger_sections:
+        from .procmesh import build_component
+        from .zen_clone import add_imports
+
+        n_pm = 0
+        mats_ = sorted({m for _s, m in trigger_sections if m is not None})
+        # (writing the ground colours, runtime virtual texture, as the
+        # backdrop does: slot 62 by the class offset crashed the game)
+        rvt_ = None
         for path_ in ws.route_cells:
-            pk_ = Package(new_pkgs[path_] if path_ in new_pkgs else fs.read(path_))
+            d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
+            imp_ = {}
+            want_ = mats_ + ([rvt_] if rvt_ else [])
+            if want_:
+                d_, idx_ = add_imports(d_, [(m, m.rsplit("/", 1)[-1]) for m in want_])
+                imp_ = {m: -(i + 1) for m, i in zip(want_, idx_)}
+            pk_ = Package(d_)
             ex_ = pk_.exports
 
             def own(e_, ex_=ex_):
@@ -3623,14 +3744,24 @@ def build_wp_stage(
             ab_ = pk_.export_bytes(ex_[act_])
             ref_s, ref_e = struct.pack("<i", i_s + 1), struct.pack("<i", i_e + 1)
             if ab_.count(ref_s) != 1:
-                rep.checks.append(f"debug: start trigger's MeshComponent reference not found once in {path_}")
+                rep.checks.append(f"PROCEDURAL MESH: start trigger's MeshComponent reference not found once in {path_}")
                 continue
+            secs_ = [s for s, _m in trigger_sections]
+            mrefs_ = [imp_[m] if m is not None else 0 for _s, m in trigger_sections] if mats_ else None
             new_pkgs[path_] = rewrite_package(
                 pk_,
-                {i_s: build_component(pk_.export_bytes(ex_[i_s]), [sec_]), act_: ab_.replace(ref_s, ref_e)},
+                {
+                    i_s: build_component(pk_.export_bytes(ex_[i_s]), secs_, mrefs_, [imp_[rvt_]] if rvt_ else None),
+                    act_: ab_.replace(ref_s, ref_e),
+                },
             )
-            n_wall += 1
-        rep.checks.append(f"debug: procedural mesh wall at {base_.round(1).tolist()} in {n_wall} route cell(s)")
+            n_pm += 1
+        n_v = sum(len(s.pos) for s, _m in trigger_sections)
+        n_t = sum(len(s.idx) // 3 for s, _m in trigger_sections)
+        rep.checks.append(
+            f"procedural mesh: {len(trigger_sections)} sections ({n_v} vertices, {n_t} triangles, "
+            f"{len(mats_)} materials) in {n_pm} route cell(s)"
+        )
 
     # ---- container
     os.makedirs(out_dir, exist_ok=True)
