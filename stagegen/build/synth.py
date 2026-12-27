@@ -390,6 +390,9 @@ def generate_middle(
         g_long = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 60.0)
         g_short = gaussian_filter1d(rng.normal(0.0, 1.0, len(kap)), 20.0)
         g = g_long / max(float(g_long.std()), 1e-9) * 0.055 + g_short / max(float(g_short.std()), 1e-9) * 0.025
+        g_real = model.grade_plan(len(kap), rng) if model is not None and planned is None else None
+        if g_real is not None:  # the real roads' height profiles instead
+            g = g_real
         g = g * ch.hills
         if planned is None and ch.crests > 0:
             # crests the co-driver calls, about ch.crests per km: a rise of

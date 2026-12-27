@@ -157,6 +157,8 @@ class WPConfig:
     # environment's plain road material with the game's road UV layout (its
     # wheel lines follow our corners), instead of the real road bent onto it
     synthetic_own_road: bool = True
+    # m of verge drawn with the road material's roadside band (None: synth.VERGE_M; 0: none)
+    synthetic_road_verge: float | None = None
     debug_offset: tuple | None = None  # test builds: explicit placement offset (m)
 
 
@@ -3387,7 +3389,8 @@ def build_wp_stage(
                 from .synth import VERGE_M
 
                 hm_ = float(np.median(np.atleast_1d(synth_bend.get("half", 3.5))))
-                verge_ = st0_.terrain_lat <= hm_ + VERGE_M + 1e-6
+                vm_ = VERGE_M if cfg.synthetic_road_verge is None else cfg.synthetic_road_verge
+                verge_ = st0_.terrain_lat <= hm_ + vm_ + 1e-6 if vm_ > 0 else np.zeros(len(st0_.terrain_t), bool)
                 Vr_ = np.vstack([st0_.road_v, st0_.terrain_v])
                 Tr_ = np.r_[st0_.road_t, st0_.terrain_t[verge_] + len(st0_.road_v)]
                 up_section(

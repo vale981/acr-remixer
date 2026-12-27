@@ -53,6 +53,19 @@ def test_drawn_road_keeps_the_learnt_shapes():
     assert flips >= 5
 
 
+def test_height_profiles_are_learnt_and_drawn():
+    # a road rolling up and down: 6 % at most, a wave of 400 m
+    R = _route(PARTS)
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(R[:, :2], axis=0), axis=1))]
+    R[:, 2] = 0.06 * 400 / (2 * np.pi) * np.sin(2 * np.pi * s / 400)
+    m = RoadModel.from_routes([R])
+    assert m.grades and len(m.grades[0]) == 150  # 300 m stretches, 2 m apart
+    g = m.grade_plan(1500, np.random.default_rng(3))
+    assert len(g) == 1500
+    assert 0.03 < np.abs(g).max() < 0.065  # the real grades, smoothed a little
+    assert abs(g.mean()) < 0.02  # up and down alike
+
+
 def test_location_of():
     assert location_of("WalesS4HafrenSouth") == "Wales"
     assert location_of("MonteCarloS2Sisteron") == "MonteCarlo"

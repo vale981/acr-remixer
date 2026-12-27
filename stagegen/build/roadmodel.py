@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 K_ON = 1.0 / 300.0  # 1/m: a corner from here (radius 300 m)
+GRADE_CHUNK_M = 300.0  # the real height profiles are drawn in stretches of this length
 K_OFF = 1.0 / 1000.0  # 1/m: its ramps run out to here
 MIN_TURN = np.radians(12.0)  # less is a kink in a straight
 
@@ -40,6 +41,7 @@ class RoadModel:
     alternate: float  # share of corners turning the other way than the one before
     ds: float = 2.0
     source: str = ""
+    grades: list = None  # the real roads' grade (rise per metre every ds m) in GRADE_CHUNK_M stretches
 
     @classmethod
     def from_routes(cls, routes, ds: float = 2.0, source: str = "") -> RoadModel:
@@ -48,12 +50,18 @@ class RoadModel:
         from ..geometry import curvature, resample
         from .synth import SEVERITY_RADIUS
 
-        corners, sev, straights, signs_all = [], [], [], []
+        corners, sev, straights, signs_all, grades = [], [], [], [], []
         edges = [r[1] for r in sorted(SEVERITY_RADIUS.items())]  # (lo, hi) per severity
+        n_chunk = int(GRADE_CHUNK_M / ds)
         for route in routes:
             P = resample(np.asarray(route, np.float64), ds)
             if len(P) < 20:
                 continue
+            # the height profile: its grade (smoothed over ~10 m: the routes'
+            # heights are surveyed every few metres), in stretches
+            g = np.gradient(gaussian_filter1d(P[:, 2], 5.0 / ds), ds)
+            for a in range(0, len(g) - n_chunk + 1, n_chunk // 2):  # (half overlapping)
+                grades.append(g[a : a + n_chunk].copy())
             k = gaussian_filter1d(curvature(P), 2.0)
             runs = _runs(np.abs(k) > K_ON)
             # same-side runs a few metres apart are one corner (a tightening one)
@@ -88,15 +96,34 @@ class RoadModel:
         alt = float(np.mean([x != y for x, y in pairs])) if pairs else 0.7
         if not corners:
             raise ValueError("no corners found in the routes")
-        return cls(corners, np.asarray(sev), straights or [np.zeros(20)], alt, ds, source)
+        return cls(corners, np.asarray(sev), straights or [np.zeros(20)], alt, ds, source, grades)
+
+    def grade_plan(self, n: int, rng) -> np.ndarray | None:
+        """A grade profile (rise per metre, n values ds m apart) of real
+        stretches one after another, each as it was or run backwards
+        (uphill turned downhill), the joins smoothed. None without any."""
+        if not self.grades:
+            return None
+        from scipy.ndimage import gaussian_filter1d
+
+        out = []
+        while sum(len(x) for x in out) < n:
+            g = self.grades[rng.integers(len(self.grades))]
+            out.append(-g[::-1] if rng.random() < 0.5 else g)
+        return gaussian_filter1d(np.concatenate(out)[:n], 10.0 / self.ds)
 
     def stats(self) -> str:
         n = len(self.corners)
         st = np.array([len(s) * self.ds for s in self.straights])
         by = np.bincount(self.severity, minlength=7)[1:]
+        gr = ""
+        if self.grades:
+            ga = np.abs(np.concatenate(self.grades))
+            gr = f", grades {np.median(ga):.1%} median ({np.percentile(ga, 90):.1%} 90th)"
         return (
             f"{n} corners (severity 1-6: {'/'.join(str(int(x)) for x in by)}), straights {np.median(st):.0f} m "
             f"median ({np.percentile(st, 90):.0f} m 90th), {self.alternate:.0%} turn the other way"
+            + gr
             + (f"; from {self.source}" if self.source else "")
         )
 

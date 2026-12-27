@@ -178,7 +178,9 @@ ruts, edges and kerbs), bent onto them.
   the straights and corners are drawn from the real stages of the same
   rally (each corner's real shape, the real straights between corners,
   how often the real roads change direction), learnt from your install at
-  build time; the corner sliders pick their severities. Off, the simple
+  build time; the corner sliders pick their severities. The heights too:
+  stretches of the real roads' height profiles (their grades), up or
+  down; *hills* scales them. Off, the simple
   generator uses the *Straights* and *change direction* settings above.
 - **Land around the road:** 0 a flat valley floor, 1 the default
   hillsides and hills, 2 twice as hilly (`--relief`).
