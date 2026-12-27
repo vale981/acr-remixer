@@ -42,6 +42,45 @@ class RoadModel:
     ds: float = 2.0
     source: str = ""
     grades: list = None  # the real roads' grade (rise per metre every ds m) in GRADE_CHUNK_M stretches
+    # per sample weights (None: all alike): a blend of rallies (blend()) gives
+    # each rally its share whatever its number of corners
+    corner_w: np.ndarray = None
+    straight_w: np.ndarray = None
+    grade_w: np.ndarray = None
+
+    @classmethod
+    def blend(cls, parts: list) -> RoadModel:
+        """One model of several: parts = [(RoadModel, weight)]. Each part's
+        straights, corners and height stretches together carry its weight;
+        the direction changes are its weighted mean."""
+        parts = [(m, float(w)) for m, w in parts if w > 0]
+        if not parts:
+            raise ValueError("road model blend: no part with a weight above 0")
+        tot = sum(w for _m, w in parts)
+
+        def each(items, w):
+            return np.full(len(items), w / tot / max(len(items), 1))
+
+        return cls(
+            corners=[c for m, _w in parts for c in m.corners],
+            severity=np.concatenate([m.severity for m, _w in parts]),
+            straights=[s for m, _w in parts for s in m.straights],
+            alternate=sum(m.alternate * w for m, w in parts) / tot,
+            ds=parts[0][0].ds,
+            source=", ".join(f"{m.source} x{w / tot:.2f}" for m, w in parts),
+            grades=[g for m, _w in parts for g in (m.grades or [])],
+            corner_w=np.concatenate([each(m.corners, w) for m, w in parts]),
+            straight_w=np.concatenate([each(m.straights, w) for m, w in parts]),
+            grade_w=np.concatenate([each(m.grades or [], w) for m, w in parts]),
+        )
+
+    @staticmethod
+    def _pick(rng, idx: np.ndarray, w: np.ndarray | None) -> int:
+        """One of idx, by the weights w (over all samples; None: alike)."""
+        if w is None:
+            return int(idx[rng.integers(len(idx))])
+        p = w[idx]
+        return int(rng.choice(idx, p=p / p.sum()))
 
     @classmethod
     def from_routes(cls, routes, ds: float = 2.0, source: str = "") -> RoadModel:
@@ -108,7 +147,7 @@ class RoadModel:
 
         out = []
         while sum(len(x) for x in out) < n:
-            g = self.grades[rng.integers(len(self.grades))]
+            g = self.grades[self._pick(rng, np.arange(len(self.grades)), self.grade_w)]
             out.append(-g[::-1] if rng.random() < 0.5 else g)
         return gaussian_filter1d(np.concatenate(out)[:n], 10.0 / self.ds)
 
@@ -137,7 +176,7 @@ class RoadModel:
         w = (
             np.array([float((mix or {}).get(int(s), 0.0)) for s in sevs])
             if mix
-            else np.bincount(self.severity, minlength=7)[1:].astype(float)
+            else np.bincount(self.severity, weights=self.corner_w, minlength=7)[1:].astype(float)
         )
         w = np.where(have, w, 0.0)
         if w.sum() <= 0:
@@ -145,11 +184,11 @@ class RoadModel:
         w /= w.sum()
         out, last = [], 1.0
         while sum(len(x) for x in out) < n:
-            st = self.straights[rng.integers(len(self.straights))]
+            st = self.straights[self._pick(rng, np.arange(len(self.straights)), self.straight_w)]
             out.append(st * (1.0 if rng.random() < 0.5 else -1.0))
             s_ = rng.choice(sevs, p=w)
             pool = np.flatnonzero(self.severity == s_)
-            prof = self.corners[pool[rng.integers(len(pool))]]
+            prof = self.corners[self._pick(rng, pool, self.corner_w)]
             d = -last if rng.random() < self.alternate else last
             last = d
             f = rng.uniform(1.0 - vary, 1.0 + vary)  # radius x f, length x f: the same turn
@@ -166,9 +205,41 @@ def location_of(level: str) -> str:
     return m.group(1) if m else level
 
 
-def model_for(fs, level: str, ds: float = 2.0) -> RoadModel:
+def parse_weights(spec: str) -> dict:
+    """'wales:0.7,montecarlo:0.3' -> {'wales': 0.7, 'montecarlo': 0.3}
+    (location names in lower case; a name alone weighs 1)."""
+    out = {}
+    for part in spec.replace(" ", "").split(","):
+        if not part:
+            continue
+        name, _, w = part.partition(":")
+        try:
+            out[name.lower()] = float(w) if w else 1.0
+        except ValueError:
+            raise ValueError(f"road model: {part!r} (use location:weight, e.g. wales:0.7)") from None
+        if out[name.lower()] < 0:
+            raise ValueError(f"road model: {part!r}: weights are 0 or more")
+    return out
+
+
+def rally_locations(fs) -> list[str]:
+    """The rallies with stages: Alsace, Greece, MonteCarlo, Sweden, Wales."""
+    from ..extract.real import find_levels
+
+    names = {p.rsplit("/", 1)[-1][:-5] for p in find_levels(fs)}
+    return sorted({location_of(n) for n in names if location_of(n) != n})
+
+
+def model_for(fs, level: str, ds: float = 2.0, weights: dict | None = None) -> RoadModel:
     """The model of the stages of `level`'s location (all of them, both
-    directions are the same road: forward routes only)."""
+    directions are the same road: forward routes only); with weights
+    ({location: weight}, parse_weights), a blend of those locations'."""
+    if weights:
+        known = {loc.lower(): loc for loc in rally_locations(fs)}
+        bad = sorted(set(weights) - set(known))
+        if bad:
+            raise ValueError(f"road model: unknown location {', '.join(bad)} (known: {', '.join(sorted(known))})")
+        return RoadModel.blend([(model_for(fs, known[k] + "S0", ds), w) for k, w in sorted(weights.items()) if w > 0])
     from ..extract.real import find_levels, load_wp_source
 
     loc = location_of(level)

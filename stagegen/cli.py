@@ -174,9 +174,24 @@ def _char_tag(a) -> str:
         text += f"|J{ch.jumps:.1f}"
     if f"{ch.follow:.2f}" != "1.00":  # (likewise)
         text += f"|F{ch.follow:.2f}"
-    if getattr(a, "road_model", "real") == "simple":  # the generator before the road model
-        text += "|Msimple"
+    rm = _road_model_text(a)
+    if rm:  # the generator before the road model, or a blend of rallies
+        text += "|M" + rm
     return "" if text == "25-160|0.70|1.00|1.0" else "X" + _fnv_tag(text)
+
+
+def _road_model_text(a) -> str:
+    """'' for the road model of the host's rally (the default), 'simple',
+    or a blend normalised: 'alsace:0.30,wales:0.70' (sorted, the weights
+    as shares summing to 1, zero weights left out; the GUI writes the same)."""
+    spec = (getattr(a, "road_model", "real") or "real").strip().lower()
+    if spec in ("real", "simple"):
+        return "" if spec == "real" else "simple"
+    from .build.roadmodel import parse_weights
+
+    w = {k: v for k, v in parse_weights(spec).items() if v > 0}
+    tot = sum(w.values())
+    return ",".join(f"{k}:{v / tot:.2f}" for k, v in sorted(w.items())) if tot > 0 else ""
 
 
 def _character(a):
@@ -460,10 +475,11 @@ def _build_wp(a, paks: str) -> int:
 
     if getattr(a, "synthetic_middle", 0):
         model = None
-        if getattr(a, "road_model", "real") == "real" and not getattr(a, "pacenotes", ""):
-            from .build.roadmodel import model_for
+        rm = _road_model_text(a)
+        if rm != "simple" and not getattr(a, "pacenotes", ""):
+            from .build.roadmodel import model_for, parse_weights
 
-            model = model_for(fs, a.level)
+            model = model_for(fs, a.level, weights=parse_weights(rm) if rm else None)
             print("road model: " + model.stats(), flush=True)
         layout, shears = _synthetic_middle(a, best, st.points, model=model)
         regen = {}
@@ -1022,11 +1038,12 @@ def main(argv=None):
     )
     b.add_argument(
         "--road-model",
-        choices=("real", "simple"),
         default="real",
-        help="generated road: 'real' draws its straights and corners from the real stages of the location "
-        "(learnt from your install; the corner mix picks their severities), 'simple' from the --straights "
-        "and --alternate ranges (the generator before 2026-12-28)",
+        metavar="real|simple|LOC:W,...",
+        help="generated road: 'real' draws its straights, corners and heights from the real stages of the "
+        "location (learnt from your install; the corner mix picks their severities); a blend of rallies by "
+        "weight, e.g. 'wales:0.7,montecarlo:0.3' (alsace, greece, montecarlo, sweden, wales); 'simple' from "
+        "the --straights and --alternate ranges (the generator before 2026-12-28)",
     )
     b.add_argument(
         "--code",

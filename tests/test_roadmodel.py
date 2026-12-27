@@ -66,6 +66,22 @@ def test_height_profiles_are_learnt_and_drawn():
     assert abs(g.mean()) < 0.02  # up and down alike
 
 
+def test_blend_gives_each_part_its_share():
+    from stagegen.build.roadmodel import parse_weights
+
+    wide = RoadModel.from_routes([_route(PARTS)])  # radius 50 and 20 corners
+    tight = RoadModel.from_routes([_route([(80.0, 0.0), (15 * np.pi / 2, 1 / 15.0), (80.0, 0.0)] * 6)])
+    m = RoadModel.blend([(wide, 0.25), (tight, 0.75)])
+    assert len(m.corners) == len(wide.corners) + len(tight.corners)
+    assert np.isclose(m.corner_w[: len(wide.corners)].sum(), 0.25)
+    # drawn: about three in four corners from the tight part (radius 15 m)
+    rng = np.random.default_rng(5)
+    picks = [m._pick(rng, np.arange(len(m.corners)), m.corner_w) for _ in range(2000)]
+    share = np.mean(np.array(picks) >= len(wide.corners))
+    assert 0.7 < share < 0.8
+    assert parse_weights("Wales:0.7, montecarlo:0.3") == {"wales": 0.7, "montecarlo": 0.3}
+
+
 def test_location_of():
     assert location_of("WalesS4HafrenSouth") == "Wales"
     assert location_of("MonteCarloS2Sisteron") == "MonteCarlo"

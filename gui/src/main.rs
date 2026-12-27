@@ -127,6 +127,8 @@ struct Prefs {
     gen_follow: f32,
     /// generated road: straights and corners from the location's real stages (`--road-model real`)
     gen_real_roads: bool,
+    /// road model blend: weight per rally (alsace, greece, montecarlo, sweden, wales); all 0: the host's
+    gen_blend: [f32; 5],
     forest: bool,
     grass: bool,
     foliage: bool,
@@ -192,6 +194,7 @@ impl Default for Prefs {
             gen_jumps: 0.0,
             gen_follow: 1.0,
             gen_real_roads: true,
+            gen_blend: [0.0; 5],
             forest: true,
             grass: true,
             foliage: true,
@@ -329,11 +332,40 @@ fn char_text(p: &Prefs) -> String {
         // (likewise)
         t.push_str(&format!("|F{:.2}", p.gen_follow));
     }
-    if !p.gen_real_roads {
-        // the generator before the road model
-        t.push_str("|Msimple");
+    let rm = road_model_text(p);
+    if !rm.is_empty() {
+        // the generator before the road model, or a blend of rallies
+        t.push_str(&format!("|M{rm}"));
     }
     t
+}
+
+/// The rallies of the road model blend, in the order of `Prefs::gen_blend`.
+const BLEND_RALLIES: [(&str, &str); 5] = [
+    ("alsace", "Alsace"),
+    ("greece", "Greece"),
+    ("montecarlo", "Monte Carlo"),
+    ("sweden", "Sweden"),
+    ("wales", "Wales"),
+];
+
+/// = backend _road_model_text: "" (the host's rally), "simple", or the blend
+/// normalised ("montecarlo:0.30,wales:0.70": shares, sorted, zeros left out).
+fn road_model_text(p: &Prefs) -> String {
+    if !p.gen_real_roads {
+        return "simple".into();
+    }
+    let tot: f32 = p.gen_blend.iter().filter(|w| **w > 0.0).sum();
+    if tot <= 0.0 {
+        return String::new();
+    }
+    BLEND_RALLIES
+        .iter()
+        .zip(p.gen_blend.iter())
+        .filter(|(_, w)| **w > 0.0)
+        .map(|((key, _), w)| format!("{key}:{:.2}", w / tot))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// = backend _char_tag: "X" + its FNV tag when not the default, else "".
@@ -1480,7 +1512,14 @@ impl App {
                     "--follow".into(),
                     format!("{:.2}", p.gen_follow),
                     "--road-model".into(),
-                    if p.gen_real_roads { "real" } else { "simple" }.into(),
+                    {
+                        let rm = road_model_text(p);
+                        if rm.is_empty() {
+                            "real".to_string()
+                        } else {
+                            rm
+                        }
+                    },
                 ]);
             }
         } else {
@@ -2171,6 +2210,16 @@ impl eframe::App for App {
                                      lengths and how often they change direction); the corner mix picks their severities. \
                                      Off: the simple generator (straights from the range above)",
                                 );
+                            if p.gen_real_roads {
+                                ui.label("Roads like those of (all 0: this stage's rally):")
+                                    .on_hover_text(
+                                        "A blend of rallies by weight: each one's corners, straights and heights \
+                                         in its share. The look of the road stays this stage's.",
+                                    );
+                                for (i, (_key, label)) in BLEND_RALLIES.iter().enumerate() {
+                                    ui.add(egui::Slider::new(&mut p.gen_blend[i], 0.0..=1.0).text(*label));
+                                }
+                            }
                         });
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
@@ -2823,6 +2872,14 @@ mod tests {
             ..f
         };
         assert!(build_dir(&m, 1).ends_with("WalesS4HafrenSouth_gen1L3000XF4808EB4"));
+        // a blend likewise: X2A9DCF10 = "...|Mmontecarlo:0.30,wales:0.70"
+        let b = Prefs {
+            gen_real_roads: true,
+            gen_blend: [0.0, 0.0, 3.0 / 10.0, 0.0, 7.0 / 10.0],
+            ..m
+        };
+        assert_eq!(road_model_text(&b), "montecarlo:0.30,wales:0.70");
+        assert!(build_dir(&b, 1).ends_with("WalesS4HafrenSouth_gen1L3000X2A9DCF10"));
     }
 
     fn lines(input: &[u8]) -> Vec<String> {

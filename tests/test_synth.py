@@ -218,6 +218,9 @@ def test_character_tag_in_the_stage_name():
     # the road model is the default: no tag; the simple generator has one (the GUI pins the same)
     assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, road_model="real")) == ""
     assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, road_model="simple")) == "XF4808EB4"
+    # a blend: normalised before the tag (the GUI pins the same, X2A9DCF10)
+    for spec in ("wales:0.7,montecarlo:0.3", "MonteCarlo:3, wales:7, sweden:0"):
+        assert _char_tag(N(straights="", alternate=None, hills=None, crests=None, road_model=spec)) == "X2A9DCF10"
 
 
 def test_pacenotes_in_the_games_words():

@@ -180,7 +180,10 @@ ruts, edges and kerbs), bent onto them.
   how often the real roads change direction), learnt from your install at
   build time; the corner sliders pick their severities. The heights too:
   stretches of the real roads' height profiles (their grades), up or
-  down; *hills* scales them. Off, the simple
+  down; *hills* scales them. Sliders per rally (Alsace, Greece, Monte
+  Carlo, Sweden, Wales; all 0: the stage's own) blend them by weight, e.g.
+  Welsh roads with Monte Carlo's hairpins (`--road-model
+  wales:0.7,montecarlo:0.3`); the road's look stays the stage's. Off, the simple
   generator uses the *Straights* and *change direction* settings above.
 - **Land around the road:** 0 a flat valley floor, 1 the default
   hillsides and hills, 2 twice as hilly (`--relief`).
