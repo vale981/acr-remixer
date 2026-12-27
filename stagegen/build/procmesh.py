@@ -162,10 +162,12 @@ def _skip_sections(d: bytes, p: int) -> int:
 
 
 _BOOLS = (0, 1, 133, 134, 135, 136, 142, 144)
-# RuntimeVirtualTextures (UPrimitiveComponent): slot 97 on the backdrop's
-# StaticMeshComponents, whose slots run 35 above this class's (relative
-# location 163 / 128, override materials 42 / 7)
-RVT_SLOT = 62
+# RuntimeVirtualTextures (UPrimitiveComponent): slot 134 on the backdrop's
+# and track tiles' StaticMeshComponents (its reference lies after the
+# override materials and the bool in 97: byte 36 with one material, 52
+# with five), whose slots run 35 above this class's (relative location
+# 163 / 128, override materials 42 / 7). (62, a bool there, crashed.)
+RVT_SLOT = 99
 
 
 def parse_component(d: bytes, start: int = 0) -> tuple[dict, int]:

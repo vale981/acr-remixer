@@ -149,9 +149,10 @@ class WPConfig:
     # test builds: the start trigger's procedural mesh shows a 20 x 8 m wall
     # beside the start (engine default material): geometry as data renders?
     debug_procmesh_wall: bool = False
-    # synthetic stages: the generated road, terrain and surrounding ground as
-    # procedural mesh sections (procmesh.py), not refilled template tile meshes
-    synthetic_procmesh: bool = False
+    # synthetic stages: the generated road, terrain and surrounding ground drawn
+    # as procedural mesh sections (procmesh.py); the refilled template tile
+    # meshes only write the ground colours (runtime virtual texture)
+    synthetic_procmesh: bool = True
     debug_offset: tuple | None = None  # test builds: explicit placement offset (m)
 
 
@@ -3276,18 +3277,45 @@ def build_wp_stage(
             up_section(terr_v_under[0], st0_.terrain_t, st0_.terrain_uv, terr_mat)
             for V_g, T_g, uv_g in g_final:
                 up_section(V_g, T_g, uv_g, terr_mat)
-            n_empty = 0
-            for _k, (road_p, terr_p, _x) in list(synth_fill.items()) + list(synth_ground.items()):
-                for p_ in (road_p, terr_p):
-                    mpk = Package(fs.read(p_))
-                    mi = mesh_export_index(mpk)
-                    b_ = mpk.export_bytes(mpk.exports[mi])
-                    new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
-                    n_empty += 1
+            # The templates stay filled but draw only into the runtime virtual
+            # texture: they write the ground colours the grass reads (a
+            # procedural mesh draws nothing into it: emptied templates left
+            # the grass near-black). VirtualTextureRenderPassType Never (0,
+            # a zero-mask bit): slot 138 on a StaticMeshComponent, four after
+            # RuntimeVirtualTextures (134), in UPrimitiveComponent's order.
+            from ..extract.unversioned import Reader as _R
+            from .procmesh import write_header
+
+            tpl_ = set(synth_fill) | set(synth_ground)
+            n_rvt_only = 0
+            for path_ in ws.cells:
+                d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
+                if b"Track" not in d_:
+                    continue
+                pk_ = Package(d_)
+                ex_ = pk_.exports
+                pay_ = {}
+                for i_, e_ in enumerate(ex_):
+                    if not e_.name.startswith(("Road_", "Terrain_")) or not (0 <= e_.outer < len(ex_)):
+                        continue
+                    m_ = tile_re.match(ex_[e_.outer].name)
+                    if not m_ or tile_key(0, (int(m_.group(1)), int(m_.group(2)))) not in tpl_:
+                        continue
+                    r_ = _R(pk_.d, e_.data_offset)
+                    pres_, zer_ = r_.header_full()
+                    if 138 in pres_ or 138 in zer_:
+                        continue
+                    b_ = pk_.export_bytes(e_)
+                    slots_ = sorted([(k, False) for k in pres_] + [(k, True) for k in zer_] + [(138, True)])
+                    pay_[i_] = write_header(slots_) + b_[r_.p - e_.data_offset :]
+                if pay_:
+                    new_pkgs[path_] = rewrite_package(pk_, pay_)
+                    n_rvt_only += len(pay_)
             rep.checks.append(
                 f"synthetic ground: drawn as procedural mesh sections ({len(g_final)} ground tiles; road "
                 f"{road_mat.rsplit('/', 1)[-1] if road_mat else '-'}, terrain "
-                f"{terr_mat.rsplit('/', 1)[-1] if terr_mat else '-'}); {n_empty} template meshes emptied"
+                f"{terr_mat.rsplit('/', 1)[-1] if terr_mat else '-'}); {n_rvt_only} template mesh components "
+                f"draw only the ground colours (runtime virtual texture)"
             )
 
     # ---- baked collision
@@ -3347,7 +3375,9 @@ def build_wp_stage(
         )
         strip = synth_strips[0]  # the visible strip's finest level: the car drives on what is shown
         parts_ = [(road_m, strip.road_v, strip.road_t), (terr_m, strip.terrain_v, strip.terrain_t)]
-        parts_ += [(terr_m, V_g, T_g) for _r, _t, (V_g, T_g, _uv) in synth_ground.values()]  # off the road too
+        # off the road too: the ground tiles shown (with the procedural mesh all of them)
+        shown_ = g_final if cfg.synthetic_procmesh else [g_ for _r, _t, g_ in synth_ground.values()]
+        parts_ += [(terr_m, V_g, T_g) for V_g, T_g, _uv in shown_]
         n_folded = 0
         for ref, V, T in parts_:
             if ref is None:
@@ -3705,8 +3735,9 @@ def build_wp_stage(
 
         n_pm = 0
         mats_ = sorted({m for _s, m in trigger_sections if m is not None})
-        # (writing the ground colours, runtime virtual texture, as the
-        # backdrop does: slot 62 by the class offset crashed the game)
+        # (a procedural mesh draws nothing into the runtime virtual texture,
+        # even listed there: the templates keep writing the ground colours,
+        # see synthetic_procmesh)
         rvt_ = None
         for path_ in ws.route_cells:
             d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
