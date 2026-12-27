@@ -449,3 +449,18 @@ Estimate: weeks after a successful feasibility test.
   shows the original route is unchecked.
 - **Option to switch pacenotes off entirely** (no co-driver calls), for
   driving blind or learning a stage by heart.
+- **Physics world bounds:** the main level's `PhysicsWorldBounds` brush
+  (referenced by `BC_PhysicsAvatar_C`) is a box: on Hafren South
+  2,850 x 3,012 x 229 m around (-623, 542, 420) m, holding the original
+  route. Stages placed ~6.6 km outside it drive (car, trees) all the same,
+  so it is no hard collision limit; unknown what it does decide. A lead for
+  the long Elatia stage that never finishes loading.
+- **From ACRMapGenerator** (icq4ever, MIT/Apache; LiDAR and OSM stages on a
+  Hafren South host, no UE cook either: CUE4Parse + retoc): its visuals are
+  new mesh packages in an always-loaded level, not the host's tile meshes
+  refilled (our template capacity limits: Vargasen, 4 of 16 ground tiles);
+  its ground look is baked into its own BC1 texture tiles with a copied
+  simple material, not the host's position masks (our green bands, moire,
+  dark netting); its colliders go per drive into the baked data's data
+  layer strides (trunks for repeated pieces). How it writes a new
+  StaticMesh is in its tool's source (tools/acr-ref), not its docs.
