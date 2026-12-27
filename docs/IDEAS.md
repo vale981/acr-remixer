@@ -464,3 +464,14 @@ Estimate: weeks after a successful feasibility test.
   dark netting); its colliders go per drive into the baked data's data
   layer strides (trunks for repeated pieces). How it writes a new
   StaticMesh is in its tool's source (tools/acr-ref), not its docs.
+  Its geometry route needs no new mesh asset at all: a
+  UProceduralMeshComponent's ProcMeshSections are a plain property
+  (vertices, normals, UVs, indices as data in the level package); the game
+  ships and uses the class (start/finish trigger rings; cells of Alsace
+  and Monte Carlo). The root fix for the bent road's leftovers (lay-by
+  bands, the flat green wedges at junctions, ragged verges).
+- **Road statistics from real stages:** fit the generator's distributions
+  (corner radius and angle, straights, direction changes, climbs, crests)
+  to real rally stages, e.g. rally-maps.com (check its terms for automated
+  use first; only aggregate numbers would be kept) or OpenStreetMap's
+  rally stage relations (ODbL).
