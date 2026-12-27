@@ -36,6 +36,12 @@ class Strip:
 
 TERRAIN_UV_M = 2048.0  # terrain and ground UVs: 0..1 over this many metres, like a game terrain tile
 MAX_GRADE = 0.12  # steepest generated grade (rally roads reach 10-15 %)
+# wheel ruts in the generated road: depth (m) at the groove's bottom, its
+# distance either side of the route line (half a car's track) and its width
+RUT_DEPTH, RUT_OFFSET, RUT_WIDTH = 0.04, 0.8, 0.3
+# the road material's roadside band (UV1 U 0-0.25 and 0.75-1, gravel
+# thinning into grass) is drawn over the first this many metres of verge
+VERGE_M = 2.0
 
 # pacenote severity -> corner radius range (m): 1 slowest (plus hairpins), 6 fastest
 SEVERITY_RADIUS = {
@@ -715,10 +721,15 @@ def road_uvs(V: np.ndarray, cl: np.ndarray, half) -> list[np.ndarray]:
     d = np.asarray(V)[:, :2] - C[i, :2]
     along = s[i] + (d * t[i]).sum(1)
     across = (d * n[i]).sum(1)
-    w = 2.0 * np.maximum(hw[i], 0.5)
+    hw_i = np.maximum(hw[i], 0.5)
+    # UV1 U: the road 0.25-0.75 edge to edge, then the roadside band out to
+    # 0 / 1 over VERGE_M m of verge (the material frays the gravel into the
+    # grass there: a road ending at its edge looked cut out)
+    a_ = np.abs(across)
+    u1 = np.where(a_ <= hw_i, 0.25 * a_ / hw_i, 0.25 + 0.25 * np.clip((a_ - hw_i) / VERGE_M, 0.0, 1.0))
     return [
         np.c_[across / 2.0, along / 3.6],
-        np.c_[np.clip(0.5 + 0.5 * across / w, 0.0, 1.0), along / 7.2],
+        np.c_[0.5 + np.sign(across) * u1, along / 7.2],
         np.c_[0.5 - across / 5.5, along / 100.0],
         np.c_[0.5 + across / 5.5, along / 100.0],
     ]
@@ -990,7 +1001,10 @@ def profile(half_road: float, reach: float):
     out = np.array([5.5, 7.0, 10.0, 15.0, 22.0, 32.0, 45.0, 60.0, 80.0, 100.0])
     out = out[(out > half_road + 2.0 + 1e-6) & (out < reach - 1e-6)]
     side = np.r_[half_road + 1.0, half_road + 2.0, out, reach]
-    road = np.linspace(-half_road, half_road, 7)
+    # columns about every 0.5 m across the road: room for the wheel ruts
+    # (RUT_*; 7 columns, 1.3 m apart, had none)
+    n_road = max(7, int(np.ceil(2 * half_road / 0.5)) + 1)
+    road = np.linspace(-half_road, half_road, n_road + (n_road % 2 == 0))
     lat = np.r_[-side[::-1], road, side]
     a = np.abs(lat)
     dz = np.where(
@@ -1205,6 +1219,10 @@ def road_strip(
         w = w * w * (3 - 2 * w) * cover * cover * (3 - 2 * cover)
         w = w * (1.0 - squeeze)  # squeezed rows: the real section gives way to the ground at the edge too
         Z = (1 - w) * Z + w * (C[:, None, 2] + Ds)
+    # wheel ruts: two shallow grooves where the wheels run, last (the real
+    # cross-section above replaces the road's own shape)
+    on_road = np.abs(L) <= half_road + 1e-6
+    Z = Z - on_road * RUT_DEPTH * np.exp(-(((np.abs(Lw) - RUT_OFFSET) / RUT_WIDTH) ** 2))
     V = np.c_[P.reshape(-1, 2), Z.reshape(-1)]
     cols = len(lat)
     road_cols = np.flatnonzero(np.abs(lat) <= half_road + 1e-6)

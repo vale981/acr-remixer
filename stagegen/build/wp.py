@@ -654,16 +654,27 @@ def env_road_material(fs, mesh_path: str) -> str | None:
             break
     if env is None:
         return None
-    root = "acr/Content/" + env[len("/Game/") :] + "/"
     pat = re.compile(
         r"(Gravel|Asphalt|Road|Snow)Material[^/]*/(MI_[A-Za-z0-9]*?(Gravel|Asphalt|Alphalt|Snow)\w*?\d)\.uasset$"
     )
-    cands = []
-    for p in fs.index:
-        if p.startswith(root):
-            m = pat.search(p[len(root) :])
-            if m and not _ROAD_MI_VARIANT.search(m.group(2)):
-                cands.append(p)
+
+    def plain(root):
+        out = []
+        for p in fs.index:
+            if p.startswith(root):
+                m = pat.search(p[len(root) :])
+                if m and not _ROAD_MI_VARIANT.search(m.group(2)):
+                    out.append(p)
+        return out
+
+    cands = plain("acr/Content/" + env[len("/Game/") :] + "/")
+    if not cands:
+        # none of its own (Hafren North): a sister stage's of the same rally
+        # (Hafren South's MI_WalesS4HafrenSouthGravelRoad1); its roadside
+        # materials draw mostly grass on the road
+        loc = re.match(r"[A-Za-z]+?(?=S\d)", env.rsplit("/", 1)[-1])
+        if loc:
+            cands = plain(f"acr/Content/Environments/{loc.group(0)}")
     if not cands:
         return None
     best = min(cands, key=lambda p: (len(p), p))
@@ -3370,10 +3381,19 @@ def build_wp_stage(
 
                 own_mat = env_road_material(fs, any_[0]) if any_ else None
                 real_col = mesh_color(bent_road_paths[0]) if bent_road_paths else road_col
+                # the road and its first VERGE_M m of verge (the road
+                # material's roadside band frays the gravel into the grass
+                # there), the rest of the terrain in the terrain's
+                from .synth import VERGE_M
+
+                hm_ = float(np.median(np.atleast_1d(synth_bend.get("half", 3.5))))
+                verge_ = st0_.terrain_lat <= hm_ + VERGE_M + 1e-6
+                Vr_ = np.vstack([st0_.road_v, st0_.terrain_v])
+                Tr_ = np.r_[st0_.road_t, st0_.terrain_t[verge_] + len(st0_.road_v)]
                 up_section(
-                    st0_.road_v,
-                    st0_.road_t,
-                    road_uvs(st0_.road_v, new_cl, synth_bend.get("half", 3.5)),
+                    Vr_,
+                    Tr_,
+                    road_uvs(Vr_, new_cl, synth_bend.get("half", 3.5)),
                     own_mat or road_mat,
                     color=real_col,
                     wrap_u=False,
@@ -3383,7 +3403,7 @@ def build_wp_stage(
                     mi = mesh_export_index(mpk)
                     b_ = mpk.export_bytes(mpk.exports[mi])
                     new_pkgs[p_] = rewrite_package(mpk, {mi: fill_payload(b_, [None] * len(find_lods(b_)))})
-                up_section(st0_.terrain_v, st0_.terrain_t, st0_.terrain_uv, terr_mat)
+                up_section(st0_.terrain_v, st0_.terrain_t[~verge_], st0_.terrain_uv, terr_mat)
                 rep.checks.append(
                     f"synthetic ground: own road ({(own_mat or road_mat or '-').rsplit('/', 1)[-1]}, the game's road "
                     f"UV layout); {len(bent_road_paths)} bent real road meshes show nothing"
@@ -3860,7 +3880,13 @@ def build_wp_stage(
         # even listed there: the templates keep writing the ground colours,
         # see synthetic_procmesh)
         rvt_ = None
-        for path_ in ws.route_cells:
+        # every cell with a start trigger (Hafren South keeps them in the route
+        # cells; Elatia and the Swedish stages in cells of their own, one per
+        # variant, mostly without an end trigger)
+        trig_cells_ = [
+            p_ for p_ in ws.cells if b"StartSequenceTrigger" in (new_pkgs[p_] if p_ in new_pkgs else fs.read(p_))
+        ]
+        for path_ in trig_cells_:
             d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
             imp_ = {}
             want_ = mats_ + ([rvt_] if rvt_ else [])
@@ -3887,14 +3913,34 @@ def build_wp_stage(
                 None,
             )
             i_s, i_e = mesh_.get("BC_StartSequenceTrigger"), mesh_.get("BC_EndSequenceTrigger")
-            if i_s is None or i_e is None or act_ is None:
+            if i_s is None or act_ is None:
+                rep.checks.append(f"PROCEDURAL MESH: no start trigger component in {path_}")
                 continue
             # the trigger's native code drives its MeshComponent (hides it when
             # the stage starts: geometry seen while loading, then gone;
-            # ACRMapGenerator v1.1/v1.2): pointed at the end trigger's ring,
-            # the component with our geometry is referenced by nothing
+            # ACRMapGenerator v1.1/v1.2): pointed at the end trigger's ring
+            # (or at nothing where the cell has none), the component with our
+            # geometry is referenced by nothing
+            if i_e is None:
+                # no end trigger in the cell (Elatia, the Swedish stages): a
+                # copy of the start trigger's own ring takes its place as the
+                # one the native code drives (pointed at nothing, the game
+                # crashed when the stage started)
+                from .zen_append import NewExport, append_exports
+
+                n0_ = len(ex_)
+                d_ = append_exports(
+                    pk_.d,
+                    [NewExport(i_s, "MeshComponentRing", pk_.export_bytes(ex_[i_s]), act_)],
+                    [],
+                    {act_: [n0_]},
+                )
+                pk_ = Package(d_)
+                ex_ = pk_.exports
+                i_e = n0_
             ab_ = pk_.export_bytes(ex_[act_])
-            ref_s, ref_e = struct.pack("<i", i_s + 1), struct.pack("<i", i_e + 1)
+            ref_s = struct.pack("<i", i_s + 1)
+            ref_e = struct.pack("<i", i_e + 1)
             if ab_.count(ref_s) != 1:
                 rep.checks.append(f"PROCEDURAL MESH: start trigger's MeshComponent reference not found once in {path_}")
                 continue
@@ -3911,8 +3957,9 @@ def build_wp_stage(
         n_v = sum(len(s.pos) for s, _m in trigger_sections)
         n_t = sum(len(s.idx) // 3 for s, _m in trigger_sections)
         rep.checks.append(
-            f"procedural mesh: {len(trigger_sections)} sections ({n_v} vertices, {n_t} triangles, "
-            f"{len(mats_)} materials) in {n_pm} route cell(s)"
+            ("PROCEDURAL MESH NOT WRITTEN (the ground is invisible): " if not n_pm else "procedural mesh: ")
+            + f"{len(trigger_sections)} sections ({n_v} vertices, {n_t} triangles, "
+            f"{len(mats_)} materials) in {n_pm} start trigger cell(s)"
         )
 
     # ---- container
