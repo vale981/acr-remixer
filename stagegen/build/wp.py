@@ -2955,6 +2955,49 @@ def build_wp_stage(
         n_sliver = [0]
         n_apron = [0]  # lay-by triangles cut away (keep_bent)
         bent_road_tris: list = []  # the bent road meshes' LOD0 triangles (world m)
+        # side roads: where the real road's mesh reaches over 10 m past its
+        # lane on one side (a lay-by's apron stays within a few metres), its
+        # road is not cut there, nor 15 m before and after (cut at the lay-by
+        # limit, side roads ended 2 m from the road in flat green wedges)
+        side_road = None
+        if "lane" in synth_bend and "map" in synth_bend:
+            bend0_ = synth_bend["map"]
+            s_all, l_all = [], []
+            for key_ in synth_bend.get("keys", ()):
+                if key_ not in tile_pivot:
+                    continue
+                _k, (ty_, tx_) = split_tile_key(key_)
+                stem_ = f"SM_{mprefix[0]}Track{ty_:02d}{tx_:02d}_Road_"
+                for p_ in [
+                    x
+                    for x in fs.index
+                    if f"/{srcs[0].stage.name}/GeneratedSplits/" in x and x.rsplit("/", 1)[-1].startswith(stem_)
+                ]:
+                    mpk = Package(fs.read(p_))
+                    P_, t_ = lod0_mesh(mpk.export_bytes(mpk.exports[mesh_export_index(mpk)]))
+                    cen_ = ((P_ + tile_pivot[key_]) / 100)[t_].mean(1)
+                    s_c, l_c = bend0_.source(cen_)
+                    ok_ = bend0_(cen_)[1]
+                    s_all.append(s_c[ok_])
+                    l_all.append(l_c[ok_])
+            if s_all:
+                s_c, l_c = np.concatenate(s_all), np.concatenate(l_all)
+                past_ = np.abs(l_c) - synth_bend["lane"](s_c)
+                s0_ = float(s_c.min()) if len(s_c) else 0.0
+                bins_ = ((s_c - s0_) // 5.0).astype(int)
+                reach_ = np.zeros((int(bins_.max()) + 1 if len(bins_) else 1, 2))
+                np.maximum.at(reach_, (bins_, (l_c > 0).astype(int)), past_)
+                from scipy.ndimage import maximum_filter1d
+
+                side_ = maximum_filter1d((reach_ > 10.0).astype(np.uint8), 7, axis=0) > 0
+
+                def side_road(s, lat, s0_=s0_, side_=side_):
+                    b = np.clip(((s - s0_) // 5.0).astype(int), 0, len(side_) - 1)
+                    return side_[b, (lat > 0).astype(int)]
+
+                rep.checks.append(
+                    f"synthetic ground: side roads kept whole along {int(side_.sum()) * 5} m of the bent road's sides"
+                )
         for key_ in synth_bend.get("keys", ()):
             if key_ not in tile_pivot:
                 continue
@@ -3003,6 +3046,8 @@ def build_wp_stage(
                     if "lane" in synth_bend:
                         s_c, lat_c = bend_.source(T_m.mean(1))
                         apron_ = np.abs(lat_c) > synth_bend["lane"](s_c) + LAYBY_VERGE_M
+                        if side_road is not None:
+                            apron_ &= ~side_road(s_c, lat_c)
                         n_apron[0] += int((keep_ & apron_).sum())
                         keep_ &= ~apron_
                     return keep_
