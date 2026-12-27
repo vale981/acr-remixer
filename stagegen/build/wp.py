@@ -146,6 +146,9 @@ class WPConfig:
     seam_width: float = 60.0  # m: terrain height blending either side of piece boundaries (0 = off)
     debug_no_clip: bool = False  # test builds: keep tile/backdrop meshes unclipped
     debug_offset_zero: bool = False  # test builds: build on top of the original map (piece 0 stays put)
+    # test builds: the start trigger's procedural mesh shows a 20 x 8 m wall
+    # beside the start (engine default material): geometry as data renders?
+    debug_procmesh_wall: bool = False
     debug_offset: tuple | None = None  # test builds: explicit placement offset (m)
 
 
@@ -3573,6 +3576,61 @@ def build_wp_stage(
         pay, names = W.pacenote_payload(tpk, notes)
         new_pkgs[path] = rewrite_package(tpk, {0: pay}, names)
         rep.notes[key] = len(notes)
+
+    if cfg.debug_procmesh_wall:
+        from .procmesh import Section, build_component
+
+        s_w = arclength(new_cl)
+        i_w = int(np.searchsorted(s_w, 30.0))
+        t_w = new_cl[min(i_w + 1, len(new_cl) - 1), :2] - new_cl[max(i_w - 1, 0), :2]
+        t_w /= max(float(np.linalg.norm(t_w)), 1e-9)
+        n_w = np.array([t_w[1], -t_w[0]])  # right of the road
+        base_ = new_cl[i_w, :2] + n_w * 12.0
+        a_, b_ = base_ - t_w * 10.0, base_ + t_w * 10.0
+        z0_ = float(new_cl[i_w, 2]) - 1.0
+        wall = np.array([[*a_, z0_], [*b_, z0_], [*b_, z0_ + 8.0], [*a_, z0_ + 8.0]]) * 100
+        sec_ = Section(
+            wall, np.array([0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3]), uv=np.array([[0, 0], [5, 0], [5, 2], [0, 2]])
+        )
+        n_wall = 0
+        for path_ in ws.route_cells:
+            pk_ = Package(new_pkgs[path_] if path_ in new_pkgs else fs.read(path_))
+            ex_ = pk_.exports
+
+            def own(e_, ex_=ex_):
+                return ex_[e_.outer].name if 0 <= e_.outer < len(ex_) else ""
+
+            mesh_ = {
+                own(e_).split("_C_")[0]: i_
+                for i_, e_ in enumerate(ex_)
+                if e_.name == "MeshComponent" and "SequenceTrigger" in own(e_)
+            }
+            act_ = next(
+                (
+                    i_
+                    for i_, e_ in enumerate(ex_)
+                    if e_.name.startswith("BC_StartSequenceTrigger_C") and own(e_) == "PersistentLevel"
+                ),
+                None,
+            )
+            i_s, i_e = mesh_.get("BC_StartSequenceTrigger"), mesh_.get("BC_EndSequenceTrigger")
+            if i_s is None or i_e is None or act_ is None:
+                continue
+            # the trigger's native code drives its MeshComponent (hides it when
+            # the stage starts: geometry seen while loading, then gone;
+            # ACRMapGenerator v1.1/v1.2): pointed at the end trigger's ring,
+            # the component with our geometry is referenced by nothing
+            ab_ = pk_.export_bytes(ex_[act_])
+            ref_s, ref_e = struct.pack("<i", i_s + 1), struct.pack("<i", i_e + 1)
+            if ab_.count(ref_s) != 1:
+                rep.checks.append(f"debug: start trigger's MeshComponent reference not found once in {path_}")
+                continue
+            new_pkgs[path_] = rewrite_package(
+                pk_,
+                {i_s: build_component(pk_.export_bytes(ex_[i_s]), [sec_]), act_: ab_.replace(ref_s, ref_e)},
+            )
+            n_wall += 1
+        rep.checks.append(f"debug: procedural mesh wall at {base_.round(1).tolist()} in {n_wall} route cell(s)")
 
     # ---- container
     os.makedirs(out_dir, exist_ok=True)
