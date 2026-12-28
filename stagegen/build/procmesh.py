@@ -185,6 +185,8 @@ def parse_component(d: bytes, start: int = 0) -> tuple[dict, int]:
             r.p += 1
         elif k in (2, 8, 124):
             r.p += 4
+        elif k == 125:  # AttachSocketName (an FName; the baked cables)
+            r.p += 8
         elif k == 3:
             r.p = _skip_sections(d, r.p)
         elif k == 5:

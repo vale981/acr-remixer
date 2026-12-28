@@ -760,6 +760,28 @@ def _mesh_lod0_m(fs, mesh_path: str):
     return _MESH_VERTS[mesh_path]
 
 
+def _cable_poles(pk: Package) -> set:
+    """Exports the baked cables (power and phone lines) hang from: the poles'
+    components. A cable is a procedural mesh attached to its pole, its
+    vertices relative to it: it goes where the pole goes."""
+    from .procmesh import parse_component
+
+    ex, out = pk.exports, set()
+    for e in ex:
+        if e.name != "ProceduralMeshComponent" or not (0 <= e.outer < len(ex)):
+            continue
+        if not ex[e.outer].name.startswith("BC_BakedStaticCableActor"):
+            continue
+        b = pk.export_bytes(e)
+        try:
+            slots, _ = parse_component(b)
+        except ValueError:
+            continue
+        if 124 in slots and not slots[124][2]:
+            out.add(struct.unpack_from("<i", b, slots[124][0])[0] - 1)
+    return out
+
+
 def _giant_mesh_components(fs, pk: Package, limit_m: float) -> dict:
     """{export: mesh path} of pk's static mesh components drawing a mesh wider
     than limit_m (landscape pieces: service park terrain, mountains, towns).
@@ -1989,6 +2011,9 @@ def build_wp_stage(
                     if layer == 0:
                         rep.moved["foliage instances left out"] += nh
         comps = [c for c in decode_components(pk, rules) if c.root and c.loc is not None]
+        # generated ground: power lines hidden (they stood on the host's
+        # terrain; left there or moved, they hung in the sky (Sisteron))
+        poles_ = _cable_poles(pk) if cfg.synthetic_ground else set()
         pcg_roots: dict[int, np.ndarray] = {}
         pcg_root_comp: dict[int, int] = {}  # foliage owner actor -> its root component export
         giant = _giant_mesh_components(fs, pk, cfg.giant_mesh_m)
@@ -2025,6 +2050,11 @@ def build_wp_stage(
                 touched.add(c.export)
                 if layer == 0:
                     rep.moved["tape poles hidden (with their tapes)"] += 1
+                continue
+            if c.export in poles_:
+                put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
+                if layer == 0:
+                    rep.moved["power line poles hidden (with their cables)"] += 1
                 continue
             if layer and (c.export in giant or bd_key(own_) or c.rule.L == 26 or "PlayerStart" in own_):
                 continue  # exists once (layer 0); parked below
