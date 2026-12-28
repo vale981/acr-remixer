@@ -3456,10 +3456,11 @@ def build_wp_stage(
                     A_[:, 2, 0] - A_[:, 0, 0]
                 )
                 T = np.where((cz > 0)[:, None], T[:, [0, 2, 1]], T)
-                from .procmesh import vertex_normals
+                from .procmesh import uv_tangents, vertex_normals
 
                 N_ = vertex_normals(V, T.ravel())
                 N_ *= np.where(N_[:, 2:3] < 0, -1.0, 1.0)
+                Tg_ = uv_tangents(V, T.ravel(), uvs[0], N_)  # (normal maps go by U)
                 # in chunks of 300 m (a section of the whole strip, ~49k
                 # vertices, did not show at all; the 4,900-vertex ground
                 # tiles did)
@@ -3485,6 +3486,7 @@ def build_wp_stage(
                                 V[used_c] * 100,
                                 inv_c.ravel(),
                                 nrm=N_[used_c],
+                                tan=Tg_[used_c],
                                 uv=uv_c[0],
                                 color=color,
                                 extra_uv=uv_c[1:],

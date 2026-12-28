@@ -78,6 +78,32 @@ class Section:
     uv: np.ndarray | None = None  # (N, 2)
     color: int = 0xFFFFFFFF  # BGRA, all vertices
     extra_uv: list = field(default_factory=list)  # up to 3 more (N, 2) UV sets
+    tan: np.ndarray | None = None  # (N, 3) along U; across the normal if None
+
+
+def uv_tangents(pos: np.ndarray, idx: np.ndarray, uv: np.ndarray, nrm: np.ndarray) -> np.ndarray:
+    """Per-vertex tangents along the UV's U direction, orthogonal to the
+    normals (normal maps go by these: a tangent in a fixed world direction
+    turned them on one side of the road, near-black verges, Munster)."""
+    T = np.asarray(idx, np.int64).reshape(-1, 3)
+    P = np.asarray(pos, np.float64)
+    U = np.asarray(uv, np.float64)
+    N = np.asarray(nrm, np.float64)
+    e1, e2 = P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]
+    d1, d2 = U[T[:, 1]] - U[T[:, 0]], U[T[:, 2]] - U[T[:, 0]]
+    det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
+    ok = np.abs(det) > 1e-12
+    r = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)[:, None]
+    ft = (e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) * r
+    t = np.zeros_like(P)
+    for k in range(3):
+        np.add.at(t, T[:, k], ft)
+    t -= N * (t * N).sum(1, keepdims=True)
+    ln = np.linalg.norm(t, axis=1, keepdims=True)
+    ref = np.where(np.abs(N[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
+    fb = np.cross(ref, N)
+    fb /= np.maximum(np.linalg.norm(fb, axis=1, keepdims=True), 1e-12)
+    return np.where(ln > 1e-9, t / np.maximum(ln, 1e-12), fb)
 
 
 def vertex_normals(pos: np.ndarray, idx: np.ndarray) -> np.ndarray:
@@ -102,9 +128,12 @@ def write_section(s: Section) -> bytes:
     if len(P):
         out += struct.pack("<i", len(P))
         # tangents across the normal (no texture-space tangents needed for these materials)
-        ref = np.where(np.abs(N[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
-        tan = np.cross(ref, N)
-        tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-12)
+        if s.tan is not None:
+            tan = np.asarray(s.tan, np.float64)
+        else:
+            ref = np.where(np.abs(N[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
+            tan = np.cross(ref, N)
+            tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-12)
         tan_hdr = write_header([(0, False), (1, True)])
         for v in range(len(P)):
             uvs = [UV[v]] + [u[v] for u in extra] + [np.zeros(2)] * (3 - len(extra))
