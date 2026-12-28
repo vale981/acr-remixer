@@ -3484,7 +3484,23 @@ def build_wp_stage(
             from .procmesh import write_header
 
             tpl_ = set(synth_fill) | set(synth_ground)
-            n_rvt_only = 0
+            # the tiles bent in place along the generated stretch too: their
+            # terrain, bent but at the host's heights, covered the road where
+            # the generated one runs lower (Sisteron: road under brown ground)
+            bent_ = set(synth_bend.get("keys", ()))
+            # a component listing no runtime virtual texture ignores the
+            # setting (the engine applies it only with one) and draws
+            # normally: Sisteron's tiles 0001 and 0002, the template's strip
+            # stretch at its own heights over the road. Its mesh is emptied
+            # (it wrote no ground colours either). Tile meshes: <env>/
+            # GeneratedSplits/SM_<level>Track<yyxx>_<component>, by the full
+            # name (Track0001_Terrain_0 is in every level)
+            split_mesh_ = {
+                p_.rsplit("/", 1)[-1][: -len(".uasset")]: p_
+                for p_ in fs.index
+                if "/GeneratedSplits/" in p_ and p_.endswith(".uasset")
+            }
+            n_rvt_only = n_emptied = 0
             for path_ in ws.cells:
                 d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
                 if b"Track" not in d_:
@@ -3496,10 +3512,25 @@ def build_wp_stage(
                     if not e_.name.startswith(("Road_", "Terrain_")) or not (0 <= e_.outer < len(ex_)):
                         continue
                     m_ = tile_re.match(ex_[e_.outer].name)
-                    if not m_ or tile_key(0, (int(m_.group(1)), int(m_.group(2)))) not in tpl_:
+                    k_ = tile_key(0, (int(m_.group(1)), int(m_.group(2)))) if m_ else None
+                    if k_ is None or not (k_ in tpl_ or (k_ in bent_ and e_.name.startswith("Terrain_"))):
                         continue
                     r_ = _R(pk_.d, e_.data_offset)
                     pres_, zer_ = r_.header_full()
+                    if 134 not in pres_:
+                        # (actor SM_<level>Track<yyxx>_GEN_UAID_...)
+                        mp_ = split_mesh_.get(f"{ex_[e_.outer].name.split('_GEN_')[0]}_{e_.name}")
+                        if mp_ is not None:
+                            mpk_ = Package(new_pkgs[mp_] if mp_ in new_pkgs else fs.read(mp_))
+                            mi_ = mesh_export_index(mpk_)
+                            mb_ = mpk_.export_bytes(mpk_.exports[mi_])
+                            new_pkgs[mp_] = rewrite_package(
+                                mpk_, {mi_: fill_payload(mb_, [None] * len(find_lods(mb_)))}
+                            )
+                            n_emptied += 1
+                        else:
+                            rep.checks.append(f"TILE MESH NOT FOUND for {ex_[e_.outer].name}.{e_.name} (draws)")
+                        continue
                     if 138 in pres_ or 138 in zer_:
                         continue
                     b_ = pk_.export_bytes(e_)
@@ -3513,6 +3544,7 @@ def build_wp_stage(
                 f"{road_mat.rsplit('/', 1)[-1] if road_mat else '-'}, terrain "
                 f"{terr_mat.rsplit('/', 1)[-1] if terr_mat else '-'}); {n_rvt_only} template mesh components "
                 f"draw only the ground colours (runtime virtual texture)"
+                + (f"; {n_emptied} without one emptied" if n_emptied else "")
             )
 
     # ---- baked collision
