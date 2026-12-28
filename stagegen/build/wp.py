@@ -1585,7 +1585,16 @@ def build_wp_stage(
                 keep[np.flatnonzero(m_)] &= np.isfinite(dd)
         if synth_mid_tree is not None and keep.any():  # the pieces' own trees keep off the generated road
             d_m, _ = synth_mid_tree.query(NW[keep, :2])
-            keep[np.flatnonzero(keep)[d_m < 6.0]] = False
+            ik_ = np.flatnonzero(keep)
+            keep[ik_[d_m < 6.0]] = False
+            # and stand on its ground: at the host's terrain height they hung
+            # up to 50 m above it (Sisteron)
+            ik_ = ik_[d_m >= 6.0]
+            z_ = synth_ground_at(NW[ik_])
+            off_ = np.isfinite(z_) & (np.abs(NW[ik_, 2] - z_) > 1.0)
+            if off_.any():
+                NW[ik_[off_], 2] = z_[off_] - 0.1
+                rep.moved["instances set onto the generated ground"] += int(off_.sum())
         if layer == 0 and synth_bend.get("map") is not None and (~keep).any():
             # the bent stretch: instances on the real terrain bent onto it go
             # with it (grass, branches and rocks on the verges, trees by the road)
@@ -1647,11 +1656,28 @@ def build_wp_stage(
     synth_H = None  # the surrounding ground's height field
     synth_slots = {"P": None, "yaw": None, "next": 0}  # tree positions along a generated stretch
     synth_mid_tree = None  # the generated stretch of the route (props and trees keep off it)
+    synth_ground_z = None  # xy -> the generated ground's height around that stretch
     synth_bend: dict = {}  # "map": Bend, "range": (start, end) on the new route, "keys": bent tiles
     if cfg.synthetic_ground and cfg.synthetic_range:
         _s = arclength(new_cl)
         _m = (_s >= cfg.synthetic_range[0] + 5.0) & (_s <= cfg.synthetic_range[1] - 5.0)
         synth_mid_tree = cKDTree(new_cl[_m, :2]) if _m.any() else None
+        synth_route_tree = cKDTree(resample(new_cl, 2.0)[:, :2])
+
+    def synth_ground_at(P):
+        """The generated ground's height under points (world m) around the
+        generated stretch: nearer it than the pieces' road, within 250 m (as
+        the tree spots); nan elsewhere (the hosts' own terrain)."""
+        z = np.full(len(P), np.nan)
+        if synth_ground_z is None or synth_mid_tree is None or not len(P):
+            return z
+        d_m, _ = synth_mid_tree.query(P[:, :2])
+        d_a, _ = synth_route_tree.query(P[:, :2])
+        m = (d_m <= 250.0) & (d_m <= d_a + 1.0)
+        if m.any():
+            z[m] = synth_ground_z(P[m, :2])
+        return z
+
     if cfg.synthetic_ground:
         from .mesh_fill import capacity
         from .synth import cut_plan, ground_tiles, road_strip
@@ -1815,8 +1841,13 @@ def build_wp_stage(
             dens_ = np.where(d_all > 60.0, 0.6, dens_)  # and a little on the hillsides
             ok_ &= rng_.random(len(Q)) < dens_ * cfg.synthetic_forest
             Q = Q[ok_]
-            zf = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])(Q)
-            zf = np.where(np.isfinite(zf), zf, H0(Q))
+            zi_ = LinearNDInterpolator(st0.terrain_v[:, :2], st0.terrain_v[:, 2])
+
+            def synth_ground_z(xy, zi_=zi_, H0=H0):
+                z_ = zi_(xy)
+                return np.where(np.isfinite(z_), z_, H0(xy))
+
+            zf = synth_ground_z(Q)
             # nearest the road first: trees with collision fill the list from
             # the front, those without (part of the forest) from the back, and
             # those only beyond SYNTH_NOCOLL_M (see place_trees)
