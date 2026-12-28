@@ -260,6 +260,10 @@ SYNTH_NOCOLL_M = 25.0
 # corner, which on Hafren South was grass on every template (positive: some
 # showed a brown, dotted soil layer)
 SYNTH_MASK_TILE_M = -1.0e6
+# synthetic stages: environments whose generated ground draws its material's
+# first layer alone (no masks): pinned to a mask spot it showed a fine net
+# there; elsewhere (Wales, Elatia) that layer alone was near-black
+SYNTH_PLAIN_GROUND_ENVS = ("/Alsace",)
 FOLIAGE_OWNERS = (*PCG_FOREST, "PCGGrassContainer", "InstancedFoliageActor", "PCGStamp")
 # instanced trees in the main level whose root is the world origin (stored as
 # default, so it isn't decoded): their instance positions are world positions
@@ -3434,6 +3438,35 @@ def build_wp_stage(
                 cm_ = template_component_materials()
                 road_mat = road_mat or next(iter(cm_.get("Road_", [])), None)
                 terr_mat = terr_mat or next(iter(cm_.get("Terrain_", [])), None)
+            # Plain ground (SYNTH_PLAIN_GROUND_ENVS): the ground material
+            # reads black blend masks (its first layer alone, everywhere) and
+            # a flat normal map at its own tile size. Pinned to one spot of
+            # its masks (SYNTH_MASK_TILE_M) it drew a fine net with moire
+            # over the whole ground there (Munster): the huge tile size, not
+            # the layers (black masks pinned kept the net).
+            if terr_mat and terr_mat.startswith("/Game/") and any(e_ in terr_mat for e_ in SYNTH_PLAIN_GROUND_ENVS):
+                tp_ = "acr/Content/" + terr_mat[len("/Game/") :] + ".uasset"
+                if tp_ in fs.index:
+                    d_ = fs.read(tp_)  # (its own tile size: the masks are flat)
+                    imps_ = [str(n) for n in Package(d_).imported_package_names()]
+                    plain_ = dict(
+                        zip(
+                            sorted(n for n in imps_ if re.search(r"/TerrainMasks/.*_M[12]$", n)),
+                            ("/Engine/EngineResources/Black", "/Engine/EngineResources/Black_Low"),
+                        )
+                    )
+                    plain_.update(
+                        {n: "/Engine/EngineMaterials/FlatNormal" for n in imps_ if re.search(r"/TerrainMasks/.*_N$", n)}
+                    )
+                    if plain_:
+                        new_pkgs[tp_] = rename_package(
+                            d_,
+                            lambda s, plain_=plain_: plain_.get(s, s),
+                            {k.rsplit("/", 1)[-1]: v.rsplit("/", 1)[-1] for k, v in plain_.items()},
+                        )
+                        rep.checks.append(
+                            f"synthetic ground: plain ground ({terr_mat.rsplit('/', 1)[-1]}: black masks, flat normals)"
+                        )
             # the templates' most common vertex colours: their materials read
             # layers from them (white everywhere showed mirror-like puddles
             # and sand)
