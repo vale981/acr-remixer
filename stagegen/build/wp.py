@@ -3500,7 +3500,8 @@ def build_wp_stage(
                 for p_ in fs.index
                 if "/GeneratedSplits/" in p_ and p_.endswith(".uasset")
             }
-            n_rvt_only = n_emptied = 0
+            n_rvt_only = 0
+            no_rvt_: set = set()  # meshes of components without one
             for path_ in ws.cells:
                 d_ = new_pkgs[path_] if path_ in new_pkgs else fs.read(path_)
                 if b"Track" not in d_:
@@ -3521,13 +3522,7 @@ def build_wp_stage(
                         # (actor SM_<level>Track<yyxx>_GEN_UAID_...)
                         mp_ = split_mesh_.get(f"{ex_[e_.outer].name.split('_GEN_')[0]}_{e_.name}")
                         if mp_ is not None:
-                            mpk_ = Package(new_pkgs[mp_] if mp_ in new_pkgs else fs.read(mp_))
-                            mi_ = mesh_export_index(mpk_)
-                            mb_ = mpk_.export_bytes(mpk_.exports[mi_])
-                            new_pkgs[mp_] = rewrite_package(
-                                mpk_, {mi_: fill_payload(mb_, [None] * len(find_lods(mb_)))}
-                            )
-                            n_emptied += 1
+                            no_rvt_.add(mp_)
                         else:
                             rep.checks.append(f"TILE MESH NOT FOUND for {ex_[e_.outer].name}.{e_.name} (draws)")
                         continue
@@ -3539,6 +3534,18 @@ def build_wp_stage(
                 if pay_:
                     new_pkgs[path_] = rewrite_package(pk_, pay_)
                     n_rvt_only += len(pay_)
+            # Emptied only where the level's tiles write the ground colours
+            # (a few without one among them: Sisteron). Where none do (the
+            # Swedish levels) the templates stay drawn, as before: emptying
+            # all of them (160-odd) crashed the game while loading.
+            n_emptied = 0
+            if n_rvt_only:
+                for mp_ in sorted(no_rvt_):
+                    mpk_ = Package(new_pkgs[mp_] if mp_ in new_pkgs else fs.read(mp_))
+                    mi_ = mesh_export_index(mpk_)
+                    mb_ = mpk_.export_bytes(mpk_.exports[mi_])
+                    new_pkgs[mp_] = rewrite_package(mpk_, {mi_: fill_payload(mb_, [None] * len(find_lods(mb_)))})
+                    n_emptied += 1
             rep.checks.append(
                 f"synthetic ground: drawn as procedural mesh sections ({len(g_final)} ground tiles; road "
                 f"{road_mat.rsplit('/', 1)[-1] if road_mat else '-'}, terrain "
