@@ -260,10 +260,6 @@ SYNTH_NOCOLL_M = 25.0
 # corner, which on Hafren South was grass on every template (positive: some
 # showed a brown, dotted soil layer)
 SYNTH_MASK_TILE_M = -1.0e6
-# synthetic stages: environments whose generated ground draws its material's
-# first layer alone (no masks): pinned to a mask spot it showed a fine net
-# there; elsewhere (Wales, Elatia) that layer alone was near-black
-SYNTH_PLAIN_GROUND_ENVS = ("/Alsace",)
 FOLIAGE_OWNERS = (*PCG_FOREST, "PCGGrassContainer", "InstancedFoliageActor", "PCGStamp")
 # instanced trees in the main level whose root is the world origin (stored as
 # default, so it isn't decoded): their instance positions are world positions
@@ -3438,35 +3434,47 @@ def build_wp_stage(
                 cm_ = template_component_materials()
                 road_mat = road_mat or next(iter(cm_.get("Road_", [])), None)
                 terr_mat = terr_mat or next(iter(cm_.get("Terrain_", [])), None)
-            # Plain ground (SYNTH_PLAIN_GROUND_ENVS): the ground material
-            # reads black blend masks (its first layer alone, everywhere) and
-            # a flat normal map at its own tile size. Pinned to one spot of
-            # its masks (SYNTH_MASK_TILE_M) it drew a fine net with moire
-            # over the whole ground there (Munster): the huge tile size, not
-            # the layers (black masks pinned kept the net).
-            if terr_mat and terr_mat.startswith("/Game/") and any(e_ in terr_mat for e_ in SYNTH_PLAIN_GROUND_ENVS):
+            # Even ground: the ground material, at its own tile size, reads
+            # constant copies of its blend masks (their mean: the stage's
+            # usual mix of layers) and a flat normal map. Pinned to one spot
+            # of its masks (SYNTH_MASK_TILE_M) it drew a fine net with moire
+            # over the whole ground (Munster, Wales, Elatia), and the spot's
+            # mix and slope could be far from the stage's look (Elatia: dark
+            # grey). The copies stay streaming virtual textures: a plain
+            # texture in those slots reads zero.
+            if terr_mat and terr_mat.startswith("/Game/"):
+                from .vtmask import bc5_flat_block, constant_vt_bulk, dxt5_block, mask_mean
+
                 tp_ = "acr/Content/" + terr_mat[len("/Game/") :] + ".uasset"
+                even_ = {}
                 if tp_ in fs.index:
-                    d_ = fs.read(tp_)  # (its own tile size: the masks are flat)
-                    imps_ = [str(n) for n in Package(d_).imported_package_names()]
-                    plain_ = dict(
-                        zip(
-                            sorted(n for n in imps_ if re.search(r"/TerrainMasks/.*_M[12]$", n)),
-                            ("/Engine/EngineResources/Black", "/Engine/EngineResources/Black_Low"),
-                        )
+                    for n_ in Package(fs.read(tp_)).imported_package_names():
+                        m_ = re.search(r"/TerrainMasks/.*_(M[12]|N)$", str(n_))
+                        bp_ = "acr/Content/" + str(n_)[len("/Game/") :]
+                        if not (m_ and bp_ + ".uasset" in fs.index and bp_ + ".ubulk" in fs.index):
+                            continue
+                        bulk_ = fs.read(bp_ + ".ubulk")
+                        try:
+                            if m_.group(1) == "N":
+                                even_[bp_] = (constant_vt_bulk(bulk_, bc5_flat_block()), "flat")
+                            else:
+                                mean_ = mask_mean(bulk_)
+                                even_[bp_] = (
+                                    constant_vt_bulk(bulk_, dxt5_block(mean_)),
+                                    "/".join(f"{v:.0f}" for v in mean_),
+                                )
+                        except ValueError:
+                            continue
+                if len(even_) == 3:
+                    new_pkgs[tp_] = fs.read(tp_)  # its own tile size
+                    for bp_, (bulk_, _) in even_.items():
+                        new_pkgs[bp_ + ".uasset"] = fs.read(bp_ + ".uasset")
+                        new_pkgs[bp_ + ".ubulk"] = bulk_
+                    rep.checks.append(
+                        f"synthetic ground: even ground ({terr_mat.rsplit('/', 1)[-1]}: "
+                        + ", ".join(f"{k.rsplit('/', 1)[-1]} {v}" for k, (_, v) in sorted(even_.items()))
+                        + ")"
                     )
-                    plain_.update(
-                        {n: "/Engine/EngineMaterials/FlatNormal" for n in imps_ if re.search(r"/TerrainMasks/.*_N$", n)}
-                    )
-                    if plain_:
-                        new_pkgs[tp_] = rename_package(
-                            d_,
-                            lambda s, plain_=plain_: plain_.get(s, s),
-                            {k.rsplit("/", 1)[-1]: v.rsplit("/", 1)[-1] for k, v in plain_.items()},
-                        )
-                        rep.checks.append(
-                            f"synthetic ground: plain ground ({terr_mat.rsplit('/', 1)[-1]}: black masks, flat normals)"
-                        )
             # the templates' most common vertex colours: their materials read
             # layers from them (white everywhere showed mirror-like puddles
             # and sand)
@@ -4237,7 +4245,7 @@ def build_wp_stage(
         for path, data in new_pkgs.items():
             if path not in out_pkgs:
                 new_path = path.replace("/Content/", f"/Content/Stagegen/{cfg.own_level}/", 1)
-                out_pkgs[path] = (new_path, rename_package(data, ren))
+                out_pkgs[path] = (new_path, data if path.endswith(".ubulk") else rename_package(data, ren))
         rep.checks.append(
             f"own level: {sum(1 for p in new_pkgs if p not in level_paths)} changed assets copied to "
             f"/Game/Stagegen/{cfg.own_level}/"
@@ -4418,9 +4426,10 @@ def build_wp_stage(
             pkg_name = "/Game/" + new_path.split("/Content/", 1)[1].rsplit(".", 1)[0]
             pid = CH.package_id(pkg_name)
             orig = src_headers[id(c)].entries.get(old_id, CH.StoreEntry())
-            entries[pid] = CH.StoreEntry(
-                [CH.package_id(n) for n in Package(data).imported_package_names()], orig.shader_maps
-            )
+            if not new_path.endswith(".ubulk"):  # (bulk data: no entry of its own)
+                entries[pid] = CH.StoreEntry(
+                    [CH.package_id(n) for n in Package(data).imported_package_names()], orig.shader_maps
+                )
             chunks.append(ChunkIn(struct.pack("<Q", pid) + c.chunk_ids[i][8:], data, new_path))
         chunks.append(ChunkIn(container_header_chunk_id(cid), CH.build(CH.ContainerHeader(cid, entries))))
         rep.checks.append(
