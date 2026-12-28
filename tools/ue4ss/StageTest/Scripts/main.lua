@@ -26,8 +26,11 @@ local function load_points()
     if not f then return nil end
     local t = {}
     for line in f:lines() do
-        local lab, x, y, z, yaw = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
-        if lab then table.insert(t, { lab, tonumber(x), tonumber(y), tonumber(z), tonumber(yaw) }) end
+        -- label x y z yaw [pitch] (m, degrees; pitch -15 if left out)
+        local lab, x, y, z, yaw, pitch = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s*(%S*)")
+        if lab then
+            table.insert(t, { lab, tonumber(x), tonumber(y), tonumber(z), tonumber(yaw), tonumber(pitch) or -15 })
+        end
     end
     f:close()
     return t
@@ -82,7 +85,7 @@ local function place(pt)
     -- K2_TeleportTo silently does nothing here. View from 15 m behind, 6 m up.
     local yaw = math.rad(pt[5])
     local loc = { X = pt[2] - math.cos(yaw) * 1500, Y = pt[3] - math.sin(yaw) * 1500, Z = pt[4] + 600 }
-    local rot = { Pitch = -15, Yaw = pt[5], Roll = 0 }
+    local rot = { Pitch = pt[6] or -15, Yaw = pt[5], Roll = 0 }
     if direct then
         if not (cam and cam:IsValid()) then return false end
         cam:K2_SetActorLocationAndRotation(loc, rot, false, {}, true)

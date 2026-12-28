@@ -106,7 +106,8 @@ def main():
         "--points",
         default=None,
         metavar="FILE",
-        help="extra points ('label x y z yaw' in m / degrees; the camera sits 15 m behind, 6 m up), after the route's",
+        help="extra points ('label x y z yaw [pitch]' in m / degrees, pitch -15 if left out; the camera sits 15 m "
+        "behind, 6 m up), after the route's",
     )
     ap.add_argument(
         "--only-points", action="store_true", help="just the --points (e.g. in a stock level), no route points"
@@ -117,11 +118,11 @@ def main():
     pts = [] if a.only_points else points_for(a.build, a.every)
     if a.points:
         for line in open(a.points):
-            lab, x, y, z, yaw = line.split()
-            pts.append((lab, float(x) * 100, float(y) * 100, float(z) * 100, float(yaw)))
+            lab, x, y, z, yaw, *pitch = line.split()  # (pitch: optional, degrees)
+            pts.append((lab, float(x) * 100, float(y) * 100, float(z) * 100, float(yaw), *map(float, pitch[:1])))
     with open(os.path.join(mod, "points.txt"), "w") as f:
         for p in pts:
-            f.write("%s %.1f %.1f %.1f %.1f\n" % p)
+            f.write("%s %.1f %.1f %.1f %.1f" % p[:5] + (" %.1f" % p[5] if len(p) > 5 else "") + "\n")
     print(f"{len(pts)} points written", flush=True)
     go = os.path.join(mod, "go.txt")
     if os.path.exists(go):
