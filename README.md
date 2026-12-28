@@ -142,9 +142,6 @@ get `R3:` codes that name every stage used).
   pattern on some terrain materials (Munster, Elatia), no distant mountains,
   spectators who may float or stand in the ground.
 - Side roads and junctions of the original stages are not carried over.
-- Sisteron: from some viewpoints a stretch of the road ahead shows the
-  ground's colour (it drives normally), and a few tree trunks hang upside
-  down in the sky.
 
 ---
 
