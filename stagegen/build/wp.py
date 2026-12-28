@@ -782,6 +782,19 @@ def _cable_poles(pk: Package) -> set:
     return out
 
 
+def _writes_ground_colours(pk: Package, actor: int) -> bool:
+    """Does a track tile actor have a mesh component listing a runtime
+    virtual texture (slot 134 of a StaticMeshComponent)? Only those can be
+    set to draw into it alone (see the synthetic ground's colour pass)."""
+    from ..extract.unversioned import Reader
+
+    for e in pk.exports:
+        if e.outer == actor and e.name.startswith(("Road_", "Terrain_")):
+            if 134 in Reader(pk.d, e.data_offset).header_full()[0]:
+                return True
+    return False
+
+
 def _giant_mesh_components(fs, pk: Package, limit_m: float) -> dict:
     """{export: mesh path} of pk's static mesh components drawing a mesh wider
     than limit_m (landscape pieces: service park terrain, mountains, towns).
@@ -2143,9 +2156,19 @@ def build_wp_stage(
                 if cfg.synthetic_ground:  # templates at the origin (mesh = world), the rest underground
                     if layer == 0 and key in synth_bend.get("keys", ()):
                         continue  # bent in place (its meshes)
-                    if layer == 0 and (key in synth_fill or key in synth_ground):
+                    if (
+                        layer == 0
+                        and (key in synth_fill or key in synth_ground)
+                        and _writes_ground_colours(pk, c.owner)
+                    ):
                         put(c, np.zeros(3), np.zeros(3), "synthetic ground tile")
                     else:
+                        # (a template that cannot write the ground colours
+                        # alone draws its filled copy of the strip: on the
+                        # Swedish levels its coarser terrain lay over the
+                        # road, a slab of snow past the start gate)
+                        if layer == 0 and (key in synth_fill or key in synth_ground):
+                            rep.moved["synthetic ground templates parked (no ground colours to write)"] += 1
                         put(c, c.loc / 100 - np.array([0, 0, PARK_M]), c.rot if c.rot is not None else np.zeros(3))
                     continue
                 if (layer, key) in tile_pieces:
