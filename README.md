@@ -103,14 +103,14 @@ ruts along the generated line. Trees beside the road keep their collision.
 Generated stages have no share code yet; the same settings and seed build
 the same stage again.
 
-## Classic mode (deprecated)
+## Classic mode
 
 With *Generate the road* unticked, the stage's own road is cut into pieces
-and joined in a new order (the original ACR Remixer). Still available, and
+and joined in a new order (the original ACR Remixer). This mode is
 needed for **mixed stages** (pieces of several stages, also across rallies)
 and **practice sequences** (one hard piece several times in a row, e.g.
 `0-1 7-11 7-11r 7-11 18-19`). Only Hafren South and Elatia are verified in
-this mode. It will be removed once generated stages cover its uses.
+this mode.
 
 Classic stages get a **share code** that rebuilds exactly the same stage,
 also with later versions:

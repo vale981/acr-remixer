@@ -2130,7 +2130,7 @@ impl eframe::App for App {
                         "The stage above gives the start, the finish, the surface and the trees; \
                          the road in between (Length) is generated: corners, pacenotes, ground and \
                          trees along it. Off: the classic mode, the stage's own road cut into pieces \
-                         and joined in a new order (deprecated; mixed stages need it).",
+                         and joined in a new order (also for mixed stages and practice sequences).",
                     );
                     ui.checkbox(&mut p.generated, "Generate the road between start and finish");
                     ui.add_enabled_ui(p.generated, |ui| {
