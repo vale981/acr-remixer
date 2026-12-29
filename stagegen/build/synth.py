@@ -824,9 +824,12 @@ def road_uvs(V: np.ndarray, cl: np.ndarray, half) -> list[np.ndarray]:
     the layout of the game's own road meshes (measured on Hafren South's by
     ACRMapGenerator, icq4ever): UV0 a tiling 2.0 m across x 3.6 m along per
     repeat; UV1 U across the road 0.25-0.75 edge to edge (the roadsides the
-    rest), V 7.2 m along; UV2/UV3 the driven line's coordinates, U 0.5 -/+
+    rest), V 7.2 m along; UV2 the driven line's coordinates, U 0.5 -
     across / 5.5 m, V 100 m along (the materials' wheel lines and loose
-    gravel go by these). half: the road's half width, one value or one per
+    gravel go by these); UV3 (-0.61, +0.61) x across in m, nothing along
+    (the same on the road meshes of every rally; their UV4, the mirror of
+    UV2, has no channel left here; as UV2's mirror, 100 m along, UV3 drew
+    faint wheel lines). half: the road's half width, one value or one per
     point of cl."""
     from scipy.spatial import cKDTree
 
@@ -855,7 +858,7 @@ def road_uvs(V: np.ndarray, cl: np.ndarray, half) -> list[np.ndarray]:
         np.c_[across / 2.0, along / 3.6],
         np.c_[0.5 + np.sign(across) * u1, along / 7.2],
         np.c_[0.5 - across / 5.5, along / 100.0],
-        np.c_[0.5 + across / 5.5, along / 100.0],
+        np.c_[-0.61 * across, 0.61 * across],
     ]
 
 

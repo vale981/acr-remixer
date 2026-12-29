@@ -380,3 +380,18 @@ def test_long_generated_road_keeps_clear_of_itself():
     h = np.r_[0.0, np.cumsum(kap[:-1] * 2.0)]
     xy = np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * 2.0, axis=0)]
     assert _first_crossing(xy, 2.0, 70.0, avoid) is None
+
+
+def test_road_uvs_follow_the_game_layout():
+    """UV3 runs across only, like the game's road meshes."""
+    from stagegen.build.synth import road_uvs
+
+    cl = np.c_[np.arange(0.0, 400.0, 2.0), np.zeros(200), np.zeros(200)]
+    V = np.array([[100.0, 0.0, 0.0], [100.0, 3.0, 0.0], [300.0, 3.0, 0.0], [300.0, -2.0, 0.0]])
+    uv0, uv1, uv2, uv3 = road_uvs(V, cl, 3.5)
+    assert np.allclose(uv0[:, 1], V[:, 0] / 3.6)
+    assert np.allclose(uv2[:, 1], V[:, 0] / 100.0)
+    assert np.allclose(uv3[0], 0.0)
+    assert np.allclose(uv3[1], uv3[2])  # nothing along
+    assert np.allclose(uv3[1], [-0.61 * 3.0, 0.61 * 3.0])
+    assert np.allclose(uv3[3], [0.61 * 2.0, -0.61 * 2.0])
