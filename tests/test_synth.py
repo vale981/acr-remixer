@@ -78,6 +78,30 @@ def test_quick_tight_corners_do_not_fold_the_terrain():
     assert flipped(st.terrain_v, st.terrain_t) == 0
 
 
+def test_corner_limits_ease_in_without_walls():
+    """Where a tight corner begins, the terrain on its inside is held in; row
+    by row that limit jumped from ~45 m to the full reach between two rows 2 m
+    apart, and the triangles between them stood up as walls 10-15 m high
+    (Hafren South, 220-240 m). Same corners as above, gentle banks: nothing
+    of note steeper than 45 degrees."""
+    ds = 2.0
+    k = np.zeros(400)
+    for a in (60, 115):
+        k[a : a + 5] = np.linspace(0, -1 / 30, 5)
+        k[a + 5 : a + 20] = -1 / 30
+        k[a + 20 : a + 25] = np.linspace(-1 / 30, 0, 5)
+    k[85:95] = np.linspace(0, 1 / 60, 10)
+    h = np.r_[0.0, np.cumsum(k[:-1] * ds)]
+    xy = np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
+    cl = np.c_[xy, np.full(len(xy), 100.0)]
+    st = road_strip(cl, half_road=4.0, reach=150.0, blend_to=70.0)
+    A = st.terrain_v[st.terrain_t]
+    n = np.cross(A[:, 1] - A[:, 0], A[:, 2] - A[:, 0])
+    area = np.linalg.norm(n, axis=1) / 2
+    slope = np.degrees(np.arccos(np.abs(n[:, 2]) / np.maximum(2 * area, 1e-12)))
+    assert area[slope > 45].sum() < 20.0  # m2 (it was ~490)
+
+
 def test_ground_grid_sinks_only_inside_the_strip():
     from stagegen.build.synth import ground_tiles, strip_inside
 

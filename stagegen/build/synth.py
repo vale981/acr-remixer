@@ -1251,6 +1251,18 @@ def road_strip(
         hw_rows = np.full(len(C), half_road)
     lat, dz = profile(half_road, reach)
     r_left, r_right = _fold_radii(C, n)
+    # eased in and out along the road (never above a row's own radius): taken
+    # row by row, the limit switched from ~45 m to 150 m between two rows where
+    # a tight corner began or ended, and the triangles between them stood up
+    # as walls 10-15 m high, out in the ground beside the road (Hafren South,
+    # 220-240 m: a dark wall above a pale flat band)
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+
+    # (clamped first: on the straights the radius runs to 1e5 m, and an average
+    # with those does not ease anything)
+    r_left, r_right = (
+        uniform_filter1d(minimum_filter1d(np.minimum(r_, reach / 0.7), 15), 9) for r_ in (r_left, r_right)
+    )
     # inside of a corner: offsets beyond the road shrink to <= 0.7 of where
     # neighbouring rows' offsets would cross (no folding)
     L = np.repeat(lat[None, :], len(C), axis=0)
