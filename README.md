@@ -138,9 +138,8 @@ get `R3:` codes that name every stage used).
 
 ### Known issues
 
-- The ground around generated roads is plainer than the originals': a net
-  pattern on some terrain materials (Munster, Elatia), no distant mountains,
-  spectators who may float or stand in the ground.
+- The ground around generated roads is plainer than the originals': one
+  even mix of the location's ground layers, no distant mountains.
 - Side roads and junctions of the original stages are not carried over.
 
 ---
