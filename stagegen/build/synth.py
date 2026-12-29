@@ -643,6 +643,8 @@ def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp
 
     R = resample(np.asarray(cl, np.float64), 10.0)
     tree = cKDTree(R[:, :2])
+    Rc = resample(np.asarray(cl, np.float64), 25.0)  # (for the road's height around: 64 points, 1.6 km)
+    tree_c = cKDTree(Rc[:, :2])
     rng = np.random.default_rng(seed + 7)
     lo, hi = R[:, :2].min(0) - 8000.0, R[:, :2].max(0) + 8000.0
     cell = 250.0
@@ -661,9 +663,20 @@ def ground_field(cl: np.ndarray, seed: int = 0, hill_amp: float = 60.0, near_amp
 
     def H(xy):
         xy = np.atleast_2d(xy)[:, :2]
-        d, idx = tree.query(xy, k=8)
-        w = 1.0 / np.maximum(d, 1.0) ** 2
-        z_near = (R[idx, 2] * w).sum(1) / w.sum(1)
+        d, _ = tree.query(xy, k=1)
+        d = d[:, None]
+        # The road's height around: weighted by how much farther than the
+        # nearest point (a kernel that widens with the distance), over 1.6 km
+        # of road: with inverse distances over the 8 nearest points (~80 m of
+        # one stretch) the ground jumped by the height between two stretches
+        # where the nearer one changed, up to 70 m cliffs ~250 m out on a
+        # 24 km Hafren South
+        dc, idx = tree_c.query(xy, k=min(64, len(Rc)))
+        dc = np.atleast_2d(dc.T).T
+        idx = np.atleast_2d(idx.T).T
+        sig = 0.6 * dc[:, :1] + 20.0
+        w = np.exp(-(((dc - dc[:, :1]) / sig) ** 2)) * np.clip(1.0 - dc / np.maximum(dc[:, -1:], 1e-9), 0.0, 1.0)
+        z_near = (Rc[idx, 2] * w).sum(1) / np.maximum(w.sum(1), 1e-12)
         near = np.clip((d[:, 0] - 20.0) / 60.0, 0.0, 1.0)
         # hills rising to a ridge ~900 m out, then the land falls away: rising
         # all the way, the generated ground's edge (its tiles reach ~2 km) was
@@ -1171,6 +1184,19 @@ def _fold_radii(C: np.ndarray, n: np.ndarray, window: int = 3) -> tuple[np.ndarr
     return 1.0 / np.maximum(k_left, 1e-5), 1.0 / np.maximum(k_right, 1e-5)
 
 
+def _ease_limit(r: np.ndarray, step: float, rate: float = 1.0 / 0.7) -> np.ndarray:
+    """r eased along the rows (`step` m apart): never above its own value,
+    changing by at most `rate` per metre (the lowest of r[j] + rate * |i - j|
+    * step, two passes)."""
+    out = np.asarray(r, np.float64).copy()
+    k = rate * step
+    for i in range(1, len(out)):
+        out[i] = min(out[i], out[i - 1] + k)
+    for i in range(len(out) - 2, -1, -1):
+        out[i] = min(out[i], out[i + 1] + k)
+    return out
+
+
 def _keep_to_own_stretch(C, n, L, half_road, reach, step):
     """Where the route comes back near itself (switchbacks, loops), a cross-
     section's terrain would lie over the other stretch's road: on each side it
@@ -1193,7 +1219,14 @@ def _keep_to_own_stretch(C, n, L, half_road, reach, step):
         allowed = np.full(len(C), reach)
         for c in cols:
             hit = foreign[:, c] & (allowed == reach)
-            allowed[hit] = np.maximum(np.abs(L[hit, c]) * 0.45, edge + 0.5)  # stop well short of the other road
+            # just short of halfway to the other stretch's road (the column
+            # first nearer to it lies about halfway: 0.45 of its offset left a
+            # band of bare ground between switchbacks, the strips' banks
+            # dropping metres within a metre of the verges)
+            gap = np.linalg.norm(C[own[hit, c], :2] - C[hit, :2], axis=1)
+            allowed[hit] = np.maximum(
+                np.minimum(0.47 * gap, np.abs(L[hit, c])), edge + 0.5
+            )  # stop well short of the other road
         allowed = uniform_filter1d(minimum_filter1d(allowed, 15), 9)
         for c in cols:
             a = np.abs(L[:, c])
@@ -1256,13 +1289,11 @@ def road_strip(
     # a tight corner began or ended, and the triangles between them stood up
     # as walls 10-15 m high, out in the ground beside the road (Hafren South,
     # 220-240 m: a dark wall above a pale flat band)
-    from scipy.ndimage import minimum_filter1d, uniform_filter1d
-
-    # (clamped first: on the straights the radius runs to 1e5 m, and an average
-    # with those does not ease anything)
-    r_left, r_right = (
-        uniform_filter1d(minimum_filter1d(np.minimum(r_, reach / 0.7), 15), 9) for r_ in (r_left, r_right)
-    )
+    # The limit grows by at most ~1 m per metre along the road (a mean over a
+    # few rows still let it grow ~13 m per row: 28 m walls up a hillside at
+    # Hafren South 2.2 km); clamped first (on straights the radius runs to
+    # 1e5 m)
+    r_left, r_right = (_ease_limit(np.minimum(r_, reach / 0.7), step) for r_ in (r_left, r_right))
     # inside of a corner: offsets beyond the road shrink to <= 0.7 of where
     # neighbouring rows' offsets would cross (no folding)
     L = np.repeat(lat[None, :], len(C), axis=0)
@@ -1320,8 +1351,19 @@ def road_strip(
             np.max(np.where(L > 0, L, 0.0), axis=1, keepdims=True),
             np.max(np.where(L < 0, -L, 0.0), axis=1, keepdims=True),
         )
-        r = np.clip((np.abs(L) - (edge - 8.0)) / 8.0, 0.0, 1.0)
-        w = np.maximum(w_act, r * r * (3 - 2 * r) * blend(np.broadcast_to(lat[None, :], L.shape)))
+        # Rows squeezed hard (switchbacks: the road back 15-40 m away, 6-8 m
+        # higher or lower) have less than 8 m beside the verge: the run into
+        # the ground spreads over what there is, the cross-section kept only
+        # to the verge (by its offsets the columns of the first 25 m kept the
+        # road's height and the rest dropped to the ground within ~10 cm:
+        # vertical lips 2-8 m high at the verge)
+        verge = half_road + 2.0
+        ramp = np.clip(edge - verge, 0.5, 8.0)
+        r = np.clip((np.abs(L) - (edge - ramp)) / ramp, 0.0, 1.0)
+        hard = np.clip((b_to - edge) / max(b_to - blend_from, 1e-6), 0.0, 1.0)
+        hard = hard * hard * (3 - 2 * hard)
+        by_lat = np.maximum(blend(np.broadcast_to(lat[None, :], L.shape)), hard)
+        w = np.maximum(w_act, r * r * (3 - 2 * r) * by_lat)
         squeeze = w - w_act
         G = np.asarray(ground(P.reshape(-1, 2)), np.float64).reshape(Z.shape)
         Z = (1 - w) * Z + w * G

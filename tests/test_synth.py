@@ -419,3 +419,35 @@ def test_road_uvs_follow_the_game_layout():
     assert np.allclose(uv3[1], uv3[2])  # nothing along
     assert np.allclose(uv3[1], [-0.61 * 3.0, 0.61 * 3.0])
     assert np.allclose(uv3[3], [0.61 * 2.0, -0.61 * 2.0])
+
+
+def test_ground_between_two_stretches_has_no_cliff():
+    """Two stretches 500 m apart and 70 m apart in height: the ground between
+    them rises gently (it took the nearest stretch's height and jumped 70 m
+    halfway, a cliff ~250 m from the road)."""
+    from stagegen.build.synth import ground_field
+
+    a = np.c_[np.linspace(0, 3000, 301), np.zeros(301), np.full(301, 100.0)]
+    b = np.c_[np.linspace(3000, 0, 301), np.full(301, 500.0), np.full(301, 170.0)]
+    H = ground_field(np.vstack([a, b]), relief=0.0)
+    y = np.arange(-100.0, 601.0, 5.0)
+    z = H(np.c_[np.full_like(y, 1500.0), y])
+    assert abs(z[0] - 100.0) < 0.5 and abs(z[-1] - 170.0) < 0.5
+    assert np.abs(np.diff(z)).max() / 5.0 < 0.6  # (was a 70 m step)
+
+
+def test_switchback_strips_meet_halfway():
+    """A switchback (legs 24 m apart, 7% grade): each leg's strip reaches
+    close to halfway to the other (it stopped 1 m past the verge, dropping
+    metres in that metre, with bare ground between the legs)."""
+    r = 12.0
+    lead = np.c_[np.linspace(-200, 0, 101), np.full(101, r)]
+    th = np.linspace(np.pi / 2, -np.pi / 2, 40)
+    back = np.c_[np.linspace(0, -200, 101), np.full(101, -r)]
+    xy = np.vstack([lead[:-1], np.c_[r * np.cos(th), r * np.sin(th)], back[1:]])
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    cl = np.c_[xy, 100 - 0.07 * s]
+    st = road_strip(cl, half_road=3.5, reach=150.0, blend_to=70.0)
+    V = st.terrain_v
+    mid = (np.abs(V[:, 0] + 100) < 1.0) & (np.abs(V[:, 1]) < r)
+    assert np.abs(V[mid, 1]).min() < 3.0  # within 3 m of the midline (was 5.3 m)
