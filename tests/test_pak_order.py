@@ -23,6 +23,8 @@ def test_pak_order_from_name():
 def test_our_tables_win_over_other_mods_tables():
     # a mod that registers its stage by replacing the menu tables with a high number (seen: _99_P)
     assert pak_order(TABLES_PAK + ".utoc") > pak_order("zz_acrxs_lousa_registry_99_P.utoc")
+    # ACR Mods Manager's merged tables (with copies of our rows as they were)
+    assert pak_order(TABLES_PAK + ".utoc") > pak_order("pakchunk99-zzzzAcrModsManager_10000_P.utoc")
     assert "_Stagegen_" in TABLES_PAK  # never read back as source data
     assert TABLES_PAK not in OLD_TABLES_PAKS
 
@@ -86,3 +88,40 @@ def test_two_mods_that_add_stages_both_show(paks):
     # the merged row of mod B means the same as in mod B
     src = Table(Package(b[T_TRACKS]))
     assert tr.handles(tr.row("ModBStage"), "TracksVariants") == src.handles(src.row("ModBStage"), "TracksVariants")
+
+
+def test_own_stage_rows_are_recognised():
+    from stagegen.build.tables import OWN_ROW
+
+    for n in [
+        "SGG280676L23500X19BCA417HafrenSouth",
+        "SGG280676L23500X19BCA417HafrenSouthFullForward_VariantMap",
+        "SG7L4500HafrenSouth",
+        "SG7L4500U2P100HafrenSouthTrack",
+        "SGN0A1B2C3DHafrenSouth",
+        "SGCDEADBEEFElatia",
+        "SGQ01234567HafrenSouthFullReverse",
+    ]:
+        assert OWN_ROW.match(n), n
+    for n in ["HafrenSouth", "SGRallyStage", "SGNorth", "SG_Test", "SGC1Stage"]:
+        assert not OWN_ROW.match(n), n
+
+
+def test_card_name_is_short():
+    from stagegen.build.tables import card_name
+
+    assert card_name("Hafren South · generated seed 280676 · 24.0 km") == "Hafren South · 24.0 km"
+    assert card_name("Hafren South + Elatia · seed 3 · 9.1 km") == "Hafren South + Elatia · 9.1 km"
+    assert card_name("Stagegen SG1L4500HafrenSouth") == "Stagegen SG1L4500HafrenSouth"
+
+
+@pytest.mark.game
+def test_texture_table_rows_are_whole(paks):
+    # every DT_TracksTextures row is one name and one object path (30 bytes); the asset name
+    # inside a row once passed for a row start: a row cut in two and the last row holding two
+    from stagegen.build.tables import T_TEXTURES, Table
+    from stagegen.extract.iostore import base_game_fs
+    from stagegen.extract.zen import Package
+
+    t = Table(Package(base_game_fs(paks).read(T_TEXTURES)))
+    assert {len(r) for _, r in t.rows} == {30}

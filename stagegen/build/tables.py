@@ -15,6 +15,7 @@ FString source`).
 
 from __future__ import annotations
 
+import re
 import struct
 
 from ..extract.unversioned import Reader
@@ -66,6 +67,18 @@ class Table:
                 return total
         return None
 
+    def _asset_of_path(self, b, k, ni) -> bool:
+        """Whether the FName at k is the asset name of an object path: it follows the package
+        path's FName and is that path's last part (/Game/.../T_Map, T_Map). It looked like a row
+        start (DT_TracksTextures: a row cut in two, and the last row then held two)."""
+        if k < 8:
+            return False
+        pi, pn = struct.unpack_from("<ii", b, k - 8)
+        if not (0 <= pi < len(self.names) and pn == 0):
+            return False
+        p = self.names[pi]
+        return p.startswith("/") and p.rsplit("/", 1)[-1] == self.names[ni]
+
     def _row_offsets(self, b, start, count):
         """Rows of one table share the struct, so their headers cover the same
         number of properties (the bytes differ when a zero mask is present)."""
@@ -80,6 +93,7 @@ class Table:
                     0 <= ni < len(self.names)
                     and nn == 0
                     and not in_handle
+                    and not self._asset_of_path(b, k, ni)
                     and not self.names[ni].startswith("/")
                     and self.names[ni] != "None"
                     and self._covered(b, k + 8) == sig
@@ -288,9 +302,10 @@ T_TEXTURES = DB + "TrackSelection/DT_TracksTextures.uasset"  # row name -> menu 
 # "_Stagegen_": never read back as source data. The number before _P sets the load order among
 # mods (iostore.pak_order): this container holds every other mod's menu rows plus ours, so it
 # must win over theirs: a mod that adds a stage the same way (e.g. a "..._registry_99_P") would
-# otherwise hide our stages from the menu.
-TABLES_PAK = "pakchunk99-Tables_Stagegen_9999_P"
-OLD_TABLES_PAKS = ("pakchunk99-Tables_Stagegen_9_P",)  # earlier names: removed on rewrite
+# otherwise hide our stages from the menu. Mod managers that merge every mod's tables load late
+# too (ACR Mods Manager: "zzzzAcrModsManager_10000_P"), with copies of our rows as they were.
+TABLES_PAK = "pakchunk99-Tables_Stagegen_99999_P"
+OLD_TABLES_PAKS = ("pakchunk99-Tables_Stagegen_9_P", "pakchunk99-Tables_Stagegen_9999_P")  # removed on rewrite
 # next to TABLES_PAK: the other mods' table containers it was built from (see tables_stale)
 TABLE_SOURCES = ".sources.json"
 STAGE_META = ".stagegen.json"  # next to an own-level container: {level, name, display, ...}
@@ -304,6 +319,7 @@ def build_tables(fs, stages: list[dict]) -> tuple[dict, list[str]]:
     notes = []
     for p, t in tabs.items():
         notes += _merge_mods(fs, p, t)
+        notes += _drop_own_rows(fs, p, t)
     for s in stages:
         notes += _add_stage(
             tabs[T_LEVELS],
@@ -318,6 +334,42 @@ def build_tables(fs, stages: list[dict]) -> tuple[dict, list[str]]:
             stats={"length_km": s.get("length_km"), "elevation": s.get("elevation")},
         )
     return {p: t.build() for p, t in tabs.items()}, notes
+
+
+# row names of our stages: the stage's level name (cli._own_name: SG<seed>L<length>...,
+# SGG<seed>L<length>..., SGN/SGC/SGQ<8 hex digits>...) and rows named after it
+# (<name>FullForward, <name>Track, ...)
+OWN_ROW = re.compile(r"SGG?\d+L\d|SG[NCQ][0-9A-F]{8}")
+
+
+def _drop_own_rows(fs, path: str, t: Table) -> list[str]:
+    """Remove from `t` the rows of generated stages, and handles to them, that came with other
+    mods' tables: a mod manager's merged tables keep copies of our rows as they were when it
+    ran, also of stages uninstalled or rebuilt since (a menu entry without pictures, for a level
+    that is gone). The installed stages' rows are added afresh from their metadata."""
+    import os
+
+    base = [c for c in fs.containers if path in c.files and os.path.basename(os.path.dirname(c.utoc)) != "~mods"]
+    if not base:
+        return []
+    keep = {n for n, _ in Table(Package(base[-1].read(path))).rows}
+
+    def own(n):
+        return n not in keep and OWN_ROW.match(n) is not None
+
+    dropped = [n for n, _ in t.rows if own(n)]
+    t.rows = [[n, r] for n, r in t.rows if not own(n)]
+    handles = 0
+    for _, r in t.rows:
+        for tab, rows in t.handle_arrays(r):
+            gone = [x for x in rows if own(x)]
+            if gone:
+                t.keep_handles(r, tab, set(rows) - set(gone))
+                handles += len(gone)
+    if not (dropped or handles):
+        return []
+    table = path.rsplit("/", 1)[-1].removesuffix(".uasset")
+    return [f"{table}: {len(dropped)} earlier generated-stage rows and {handles} list entries from other mods dropped"]
 
 
 def _merge_mods(fs, path: str, t: Table) -> list[str]:
@@ -451,6 +503,14 @@ def _texture_path(tx: Table, row_name: str) -> tuple[str, str] | None:
     return None
 
 
+def card_name(display: str) -> str:
+    """The stage card's text: the menu name without its middle part ("Hafren South · generated
+    seed 280676 · 24.0 km" -> "Hafren South · 24.0 km"). The full name ran over the next card;
+    the bar under the cards (the variant rows) shows it whole."""
+    parts = display.split(" · ")
+    return f"{parts[0]} · {parts[-1]}" if len(parts) >= 3 else display
+
+
 def _add_stage(
     lv: Table,
     tr: Table,
@@ -528,7 +588,7 @@ def _add_stage(
                 notes.append(f"track {new}: own preview picture ({pic} replaced)")
     row = tr.copy_row(tr_key, new, ren_tr)
     tr.keep_handles(row, "TracksVariants", {new + "FullForward", new + "FullReverse"})
-    tr.replace_texts(row, [(f"STAGEGEN_{new}", display)])
+    tr.replace_texts(row, [(f"STAGEGEN_{new}", card_name(display))])
 
     lo.append_handle(lo.row(loc_key), "Tracks", new, tr_key)
     notes.append(f"track {new} ({display}) under location {loc_key}, level key {new}, from {tr_key}")
