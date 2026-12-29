@@ -171,6 +171,18 @@ class RoadModel:
         straights and real corners in turn, the corners' severities drawn
         from `mix` ({severity: weight}; the model's own shares if None)."""
         n = int(length / self.ds)
+        step = self.stepper(mix, vary)
+        out, last = [], 1.0
+        while sum(len(x) for x in out) < n:
+            piece, last = step(rng, last)
+            out.append(piece)
+        return np.concatenate(out)[:n]
+
+    def stepper(self, mix: dict | None = None, vary: float = 0.1):
+        """step(rng, last) -> (curvature of a real straight and the real
+        corner after it, that corner's direction): one step of plan(), the
+        corner turning the other way than `last` (+1/-1) with the stages'
+        own probability. Generated roads are built of these steps."""
         sevs = np.arange(1, 7)
         have = np.array([(self.severity == s).any() for s in sevs])
         w = (
@@ -182,19 +194,20 @@ class RoadModel:
         if w.sum() <= 0:
             w = have.astype(float)
         w /= w.sum()
-        out, last = [], 1.0
-        while sum(len(x) for x in out) < n:
+
+        def step(rng, last):
             st = self.straights[self._pick(rng, np.arange(len(self.straights)), self.straight_w)]
-            out.append(st * (1.0 if rng.random() < 0.5 else -1.0))
+            st = st * (1.0 if rng.random() < 0.5 else -1.0)
             s_ = rng.choice(sevs, p=w)
             pool = np.flatnonzero(self.severity == s_)
             prof = self.corners[self._pick(rng, pool, self.corner_w)]
             d = -last if rng.random() < self.alternate else last
-            last = d
             f = rng.uniform(1.0 - vary, 1.0 + vary)  # radius x f, length x f: the same turn
             m = max(int(round(len(prof) * f)), 2)
-            out.append(d * np.interp(np.linspace(0, len(prof) - 1, m), np.arange(len(prof)), prof) / f)
-        return np.concatenate(out)[:n]
+            corner = d * np.interp(np.linspace(0, len(prof) - 1, m), np.arange(len(prof)), prof) / f
+            return np.concatenate([st, corner]), d
+
+        return step
 
 
 def location_of(level: str) -> str:

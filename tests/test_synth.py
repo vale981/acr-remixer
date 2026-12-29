@@ -362,3 +362,21 @@ def test_relief_scales_the_land_around_the_road():
     spread = {r: float(np.std(ground_field(cl, relief=r)(xy))) for r in (0.0, 1.0, 2.0)}
     assert np.allclose(ground_field(cl, relief=0.0)(xy), 300.0)  # a flat valley floor
     assert spread[2.0] > 1.8 * spread[1.0] > 0
+
+
+def test_long_generated_road_keeps_clear_of_itself():
+    # 23.5 km: no whole drawn plan kept clear of itself (seen in the GUI);
+    # built a step at a time, each step kept only if the road stays clear
+    from stagegen.build.synth import _chain_road, _curvature_stepper, _first_crossing, generate_middle
+
+    P = generate_middle(np.zeros(3), 0.0, 0.0, 23500.0, seed=280676)
+    assert len(P) == 11750
+    assert _first_crossing(P[:, :2], 2.0, 70.0, None) is None
+    # the chain alone, also clear of a start piece pointing the other way
+    avoid = np.c_[np.linspace(-300.0, 0.0, 151), np.zeros(151)]
+    step = _curvature_stepper({1: 1.0, 3: 1.0, 5: 1.0}, 2.0)
+    kap = _chain_road(step, 15000, np.zeros(2), 0.0, 2.0, 70.0, avoid, np.random.default_rng(3))
+    assert kap is not None and len(kap) == 15000
+    h = np.r_[0.0, np.cumsum(kap[:-1] * 2.0)]
+    xy = np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * 2.0, axis=0)]
+    assert _first_crossing(xy, 2.0, 70.0, avoid) is None

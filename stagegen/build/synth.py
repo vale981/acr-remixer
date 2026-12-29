@@ -286,37 +286,58 @@ def _curvature_plan(length: float, rng, mix: dict, ds: float, ch: Character | No
     corners in turn, each corner with linear entry and exit ramps (clothoids)
     and a constant middle; the severity from `mix` sets its radius, `ch` the
     straights and how often corners alternate."""
+    step = _curvature_stepper(mix, ds, ch)
+    k_out = []
+    last_dir = 1
+    while len(k_out) * ds < length:
+        piece, last_dir = step(rng, last_dir)
+        k_out += list(piece)
+    return np.array(k_out[: int(length / ds)])
+
+
+def _curvature_stepper(mix: dict, ds: float, ch: Character | None = None):
+    """step(rng, last) -> (curvature of a straight and the corner after it,
+    that corner's direction): one step of _curvature_plan."""
     ch = ch or Character()
     sev = np.array(sorted(mix))
     p = np.array([mix[k] for k in sev], float)
     p /= p.sum()
-    k_out = []
-    last_dir = 1
-    while len(k_out) * ds < length:
-        k_out += [0.0] * int(rng.uniform(ch.straight_min, ch.straight_max) / ds)  # straight
+
+    def step(rng, last_dir):
+        k_out = [0.0] * int(rng.uniform(ch.straight_min, ch.straight_max) / ds)  # straight
         s_ = int(rng.choice(sev, p=p))
         r = rng.uniform(*SEVERITY_RADIUS[s_])
         ang = np.radians(rng.uniform(25.0, 100.0) if s_ > 2 else rng.uniform(60.0, 170.0))
         d = -last_dir if rng.random() < ch.alternate else last_dir  # mostly alternating
-        last_dir = d
         arc = r * ang
         ramp = min(max(0.25 * arc, 10.0), 60.0)
         n_r, n_c = max(int(ramp / ds), 1), max(int((arc - ramp) / ds), 1)  # ramps turn half as much each
         k_out += list(np.linspace(0.0, d / r, n_r)) + [d / r] * n_c + list(np.linspace(d / r, 0.0, n_r))
-    return np.array(k_out[: int(length / ds)])
+        return np.array(k_out), d
+
+    return step
 
 
+# generated roads: whole plans drawn first this many times, then built a step
+# at a time (_chain_road)
+CHAIN_AFTER = 20
 FOLLOW_K = 1.0 / 250.0  # 1/m: a real road's curvature from which on it is a corner (radius 250 m)
 
 
 def _follow_corners(kap: np.ndarray, follow: np.ndarray, rng, ds: float, strength: float = 1.0) -> np.ndarray:
-    """kap with the corners of `follow` in it (see generate_middle): within a
+    """kap with the corners of `follow` in it (see generate_middle, _follow_blend)."""
+    w, target = _follow_blend(len(kap), follow, rng, ds, strength)
+    return (1.0 - w) * kap + w * target
+
+
+def _follow_blend(n: int, follow: np.ndarray, rng, ds: float, strength: float = 1.0):
+    """(w, target) over n points: a road's curvature kap with the corners of
+    `follow` in it is (1 - w) * kap + w * target. Within a
     real corner (|curvature| over FOLLOW_K, 15 m either side) the real
     curvature times a factor drawn per corner, blended in over those 15 m;
     `strength` (0-1) scales that blend (0: kap unchanged)."""
     from scipy.ndimage import binary_dilation, gaussian_filter1d
 
-    n = len(kap)
     f = np.zeros(n)
     m = min(n, len(follow))
     f[:m] = gaussian_filter1d(follow[:m], 3.0)  # (~6 m: its kinks smoothed)
@@ -330,7 +351,105 @@ def _follow_corners(kap: np.ndarray, follow: np.ndarray, rng, ds: float, strengt
         for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
             scale[run[0] : run[-1] + 1] = 1.0 / rng.uniform(0.75, 1.3)  # radius x0.75-1.3
     scale = gaussian_filter1d(scale, 15.0 / ds / 2)
-    return (1.0 - w) * kap + w * f * scale
+    return w, f * scale
+
+
+def _first_crossing(xy: np.ndarray, ds: float, clearance: float, avoid: np.ndarray | None) -> int | None:
+    """Index of the first point of a road (every ds m) that comes within
+    `clearance` m of an earlier part of it (more than 3 clearances back
+    along it) or of `avoid` (as generate_middle checks); None if clear."""
+    from scipy.spatial import cKDTree
+
+    first = None
+    pairs = cKDTree(xy).query_pairs(clearance, output_type="ndarray")
+    if len(pairs):
+        far = np.abs(pairs[:, 0] - pairs[:, 1]) * ds > 3 * clearance
+        if far.any():
+            first = int(pairs[far].max(axis=1).min())
+    if avoid is not None and len(avoid):
+        n_skip = int(3 * clearance / ds)
+        av = np.asarray(avoid)[: max(len(avoid) - n_skip, 1), :2]
+        if len(xy) > n_skip:
+            d_, _ = cKDTree(av).query(xy[n_skip:])
+            hit = np.flatnonzero(d_ < clearance)
+            if len(hit):
+                first = min(first if first is not None else len(xy), int(hit[0]) + n_skip)
+    return first
+
+
+def _chain_road(
+    step,
+    n: int,
+    p0: np.ndarray,
+    heading0: float,
+    ds: float,
+    clearance: float,
+    avoid: np.ndarray | None,
+    rng,
+    blend: tuple | None = None,
+    stuck: int = 6,
+    max_back: int = 16,
+    budget: int | None = None,
+) -> np.ndarray | None:
+    """A road's curvature over n points (every ds m), built a step at a time
+    (step(rng, last) -> (curvature of a straight and a corner, the corner's
+    direction): the road model's chain of real straights and corners). A
+    step is kept only if the road stays `clearance` m clear of itself (more
+    than 3 clearances back along it) and of `avoid`; after `stuck` draws in
+    a row that don't, the last steps are taken back (1, then 2, 4, ... up
+    to 16). blend: (w, target) from _follow_blend, mixed in at each point
+    (corners following the real road's ruts). None if no road was found."""
+    from scipy.spatial import cKDTree
+
+    lag = int(3 * clearance / ds)
+    av_tree = None
+    if avoid is not None and len(avoid):
+        av = np.asarray(avoid)[: max(len(avoid) - lag, 1), :2]
+        av_tree = cKDTree(av)
+    w, target = blend if blend is not None else (None, None)
+    steps: list = []  # (curvature as blended, direction after it)
+    budget = budget or 40 * max(n // 100, 10)
+    fails, back, furthest = 0, 1, 0
+
+    def xy_of(kap_):
+        h = heading0 + np.r_[0.0, np.cumsum(kap_[:-1] * ds)]
+        return p0 + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
+
+    kap = np.zeros(0)
+    for _ in range(budget):
+        if len(kap) >= n:
+            return kap[:n]
+        last = steps[-1][1] if steps else 1.0
+        raw, d = step(rng, last)
+        i0, i1 = len(kap), min(len(kap) + len(raw), n)
+        piece = np.asarray(raw[: i1 - i0], np.float64)
+        if w is not None:
+            piece = (1.0 - w[i0:i1]) * piece + w[i0:i1] * target[i0:i1]
+        kap_ = np.r_[kap, piece]
+        xy = xy_of(kap_)
+        new = np.arange(i0, i1)
+        ok = True
+        if i1 > lag:  # near an earlier part of the road?
+            for i, nb in zip(new, cKDTree(xy[: max(i1 - lag, 1)]).query_ball_point(xy[new], clearance)):
+                if nb and min(nb) < i - lag:
+                    ok = False
+                    break
+        if ok and av_tree is not None:  # near the start piece?
+            far = new[new >= lag]
+            if len(far) and av_tree.query(xy[far])[0].min() < clearance:
+                ok = False
+        if ok:
+            steps.append((piece, d))
+            kap, fails = kap_, 0
+            if len(kap) > furthest:  # past the dead end: small steps back again
+                furthest, back = len(kap), 1
+            continue
+        fails += 1
+        if fails >= stuck and steps:  # a dead end: take back the last steps
+            del steps[-min(back, len(steps)) :]
+            kap = np.concatenate([p_ for p_, _ in steps]) if steps else np.zeros(0)
+            fails, back = 0, min(back * 2, max_back)
+    return None
 
 
 def generate_middle(
@@ -365,23 +484,33 @@ def generate_middle(
     angle, seen in a drive as waves. How closely: the character's follow
     (0: free curves, the ruts may cut across them)."""
     from scipy.ndimage import gaussian_filter1d
-    from scipy.spatial import cKDTree
 
     ds = 2.0
     mix_asked = mix
     mix = mix or DEFAULT_MIX
     ch = character or Character()
     planned = pacenote_plan(notes, ds) if notes else None  # a road written as pacenotes
-    for k in range(1 if planned is not None else tries):
+    # the plan drawn as a whole first (the first plain draws, as before);
+    # then built a step at a time, each kept only if the road stays clear of
+    # itself (_chain_road): long roads (23.5 km) found no clear whole draw
+    n_plain = 1 if planned is not None else min(tries, CHAIN_AFTER)
+    n_draws = n_plain if planned is not None else tries
+    for k in range(n_draws):
         rng = np.random.default_rng(seed * 1000 + k)
+        follow_ = planned is None and follow is not None and len(follow) and ch.follow > 0
         if planned is not None:
             kap = planned[0]
-        elif model is not None:
-            kap = model.plan(length, rng, mix_asked)
+        elif k >= n_plain:
+            step = model.stepper(mix_asked) if model is not None else _curvature_stepper(mix, ds, ch)
+            n_ = int(length / ds)
+            blend = _follow_blend(n_, np.asarray(follow, np.float64), rng, ds, ch.follow) if follow_ else None
+            kap = _chain_road(step, n_, p0[:2], heading0, ds, clearance, avoid, rng, blend)
+            if kap is None:
+                continue
         else:
-            kap = _curvature_plan(length, rng, mix, ds, ch)
-        if planned is None and follow is not None and len(follow) and ch.follow > 0:
-            kap = _follow_corners(kap, np.asarray(follow, np.float64), rng, ds, ch.follow)
+            kap = model.plan(length, rng, mix_asked) if model is not None else _curvature_plan(length, rng, mix, ds, ch)
+            if follow_:
+                kap = _follow_corners(kap, np.asarray(follow, np.float64), rng, ds, ch.follow)
         h = heading0 + np.r_[0.0, np.cumsum(kap[:-1] * ds)]
         xy = p0[:2] + np.r_[[np.zeros(2)], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * ds, axis=0)]
         # long climbs and descents (~120 m smoothing) with crests and dips on
@@ -423,18 +552,10 @@ def generate_middle(
         if planned is not None:
             z = z + planned[1][: len(z)]  # crests and dips
         P = np.c_[xy, z]
-        # clearance from itself (points more than 3 clearances apart along the road)
-        tree = cKDTree(P[:, :2])
-        pairs = tree.query_pairs(clearance, output_type="ndarray")
-        if len(pairs) and (np.abs(pairs[:, 0] - pairs[:, 1]) * ds > 3 * clearance).any():
+        # clearance from itself (points more than 3 clearances apart along
+        # the road) and from the start piece
+        if _first_crossing(P[:, :2], ds, clearance, avoid) is not None:
             continue
-        if avoid is not None and len(avoid):
-            # not near where they meet: the end of `avoid` touches the start
-            n_skip = int(3 * clearance / ds)
-            av = np.asarray(avoid)[: max(len(avoid) - n_skip, 1), :2]
-            d_, _ = cKDTree(av).query(P[n_skip:, :2])
-            if len(d_) and d_.min() < clearance:
-                continue
         return P
     if planned is not None:
         raise ValueError(
