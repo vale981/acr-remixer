@@ -60,12 +60,14 @@ the generated road) and a view of the road in the game.
    *nightly*). It is a single file; nothing to install.
 2. **Start it.** Windows may warn that the program is not signed:
    *More info* → *Run anyway*.
-3. The game is **found through Steam**. Otherwise: *Setup* → paste the game
+3. The game is **found through Steam**. Otherwise: ⚙ *Settings* → paste the game
    folder, e.g. `D:\SteamLibrary\steamapps\common\Assetto Corsa Rally`.
 4. Pick a **stage**, a **length** and a **seed** (any number, or 🎲), then
-   **▶ Generate**. A generated stage takes several minutes to build.
-5. With *Install into the game* ticked, the stage is installed right away
-   (a running ACR is closed first); *Start ACR afterwards* launches the game.
+   **Generate**. A generated stage takes several minutes to build.
+5. The stage is installed right away (a running ACR is closed first);
+   *Options* has *Start ACR afterwards*, the foliage switches and batches.
+   The road's settings are under *Road*; ☀/🌙 switches the light and dark
+   look.
 
 Each stage appears **next to the originals**, under its rally, e.g.
 *Free Practice* → **Wales** → **Hafren South · seed 1 · 4.5 km**. The
@@ -112,7 +114,7 @@ differently refuses older codes instead of building another road).
 
 ## Classic mode
 
-With *Generate the road* unticked, the stage's own road is cut into pieces
+In **Classic** mode (the switch under the stage), the stage's own road is cut into pieces
 and joined in a new order (the original ACR Remixer). This mode is
 needed for **mixed stages** (pieces of several stages, also across rallies)
 and **practice sequences** (one hard piece several times in a row, e.g.

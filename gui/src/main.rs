@@ -8,6 +8,7 @@
 #![windows_subsystem = "windows"]
 
 mod steam;
+mod theme;
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -138,6 +139,8 @@ struct Prefs {
     use_python: bool,
     /// block ACR's network access (Windows Firewall) while a generated stage is installed
     block_online: bool,
+    /// the window's look: the game's colours, dark or light (or as Windows)
+    theme: theme::Choice,
 }
 
 impl Default for Prefs {
@@ -202,6 +205,7 @@ impl Default for Prefs {
             launch: false,
             use_python: BACKEND.is_none(),
             block_online: false,
+            theme: theme::Choice::default(),
         }
     }
 }
@@ -1292,6 +1296,8 @@ struct App {
     shown_installed: Option<String>,
     /// feedback next to the share section ("Copied: ...")
     share_note: Option<String>,
+    /// the settings window (paths, backend, firewall, bug report)
+    show_settings: bool,
 }
 
 /// What was clicked in the list of installed stages.
@@ -1333,7 +1339,9 @@ impl App {
             job_prefs: None,
             shown_installed: None,
             share_note: None,
+            show_settings: false,
         };
+        theme::apply(&cc.egui_ctx, app.prefs.theme);
         app.preview = load_preview(&app.out_for(app.prefs.seed)).ok(); // reopen the last stage
         app.refresh_install_state();
         if !app.installed.is_empty() {
@@ -1998,7 +2006,9 @@ impl eframe::App for App {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     let replaces = list.iter().any(|i| i.display.is_none());
-                    ui.colored_label(egui::Color32::from_rgb(230, 150, 40),
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(4.0, 16.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, egui::CornerRadius::ZERO, theme::ACCENT);
+                    ui.label(
                         if replaces {
                             format!("⚠ {} generated stage(s) installed (one replaces its original stage). Play offline.",
                                     list.len())
@@ -2041,30 +2051,32 @@ impl eframe::App for App {
                 .and_then(|id| src.pieces.iter().find(|piece| piece.id == id))
                 .cloned()
         });
-        egui::SidePanel::left("opts").min_width(330.0).show(ctx, |ui| {
+        let ready = steam::is_acr_dir(Path::new(&self.prefs.acr_dir))
+            && (BACKEND.is_some() && !self.prefs.use_python
+                || Path::new(&self.prefs.backend_dir).join("stagegen").is_dir());
+        let mut theme_changed = false;
+        egui::SidePanel::left("opts").min_width(380.0).show(ctx, |ui| {
           egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.heading("ACR Remixer");
-            ui.add_space(6.0);
-            egui::CollapsingHeader::new("Setup").default_open(self.prefs.acr_dir.is_empty()).show(ui, |ui| {
-                let p = &mut self.prefs;
-                let acr_ok = steam::is_acr_dir(Path::new(&p.acr_dir));
-                path_row(ui, "ACR", &mut p.acr_dir, acr_ok);
-                if ui.small_button("detect").clicked() {
-                    if let Some(d) = steam::detect_acr() {
-                        p.acr_dir = d.display().to_string();
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("ACR REMIXER").strong().size(22.0).extra_letter_spacing(1.5));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("⚙").on_hover_text("Settings: folders, backend, online block, bug report").clicked() {
+                        self.show_settings = !self.show_settings;
                     }
-                }
-                path_row(ui, "Output", &mut p.out_dir, true);
-                if BACKEND.is_some() {
-                    ui.checkbox(&mut p.use_python, "Use Python backend (development)");
-                }
-                if p.use_python || BACKEND.is_none() {
-                    let be_ok = Path::new(&p.backend_dir).join("stagegen").is_dir();
-                    path_row(ui, "Backend", &mut p.backend_dir, be_ok);
-                    path_row(ui, "Python", &mut p.python, true);
-                }
+                    let dark = ui.visuals().dark_mode;
+                    if ui.button(if dark { "☀" } else { "🌙" }).on_hover_text("Light or dark look").clicked() {
+                        self.prefs.theme = if dark { theme::Choice::Light } else { theme::Choice::Dark };
+                        theme_changed = true;
+                    }
+                });
             });
-            ui.separator();
+            if !ready {
+                ui.colored_label(theme::ACCENT, "Set the game folder in ⚙ Settings first.");
+                if self.prefs.acr_dir.is_empty() {
+                    self.show_settings = true;
+                }
+            }
             if !self.prefs.code.trim().is_empty() {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.strong("Generate builds a share code:");
@@ -2079,61 +2091,93 @@ impl eframe::App for App {
             }
             ui.add_enabled_ui(!busy, |ui| {
                 let p = &mut self.prefs;
+                theme::section(ui, "Stage");
                 let cur = STAGES.iter().find(|s| s.0 == p.stage).map(|s| s.1).unwrap_or("?");
-                egui::ComboBox::from_label("Stage").width(220.0).selected_text(cur).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("stage").width(330.0).selected_text(cur).show_ui(ui, |ui| {
                     for (id, name) in STAGES {
                         let tag = if VERIFIED.contains(id) { "" } else { "  (experimental)" };
                         ui.selectable_value(&mut p.stage, id.to_string(), format!("{name}{tag}"));
                     }
                 });
                 p.mix.retain(|m| *m != p.stage);
-                egui::CollapsingHeader::new(if p.mix.is_empty() {
-                    "Mix in other stages".to_string()
+                ui.add_space(2.0);
+                theme::tabs(ui, &mut p.generated, &[(true, "Generated road"), (false, "Classic")], 164.0);
+                ui.small(if p.generated {
+                    "The stage's start and finish, a new road in between: corners, \
+                     pacenotes, ground and trees along it."
                 } else {
-                    format!("Mix in other stages ({})", p.mix.len())
-                })
-                .id_salt("mix")
-                .default_open(!p.mix.is_empty())
-                .show(ui, |ui| {
-                    ui.small(
-                        "Experimental: the stage above is the start and finish, roads from these \
-                         stages (any rally) are joined in between. Each mixed stage costs memory \
-                         in the game.",
-                    );
-                    for (id, name) in STAGES.iter().filter(|s| s.0 != p.stage) {
-                        let mut on = p.mix.iter().any(|m| m == id);
-                        if ui.checkbox(&mut on, *name).changed() {
-                            if on {
-                                p.mix.push(id.to_string());
-                            } else {
-                                p.mix.retain(|m| m != id);
-                            }
-                        }
-                    }
-                    ui.add_enabled_ui(!p.mix.is_empty(), |ui| {
-                        ui.checkbox(&mut p.concat, "Drive them whole, one after the other")
-                            .on_hover_text(
-                                "No search: the stage above, then each ticked stage in that order, \
-                                 joined where the roads meet most gently (Length and Seed are not used)",
-                            );
-                    });
+                    "The stage's own road cut into pieces and joined in a new order \
+                     (also mixed stages and practice sequences)."
                 });
-                egui::CollapsingHeader::new(if p.generated {
-                    "Generated road (on)"
-                } else {
-                    "Generated road"
-                })
-                .id_salt("generated")
-                .default_open(p.generated)
-                .show(ui, |ui| {
+                ui.add_space(2.0);
+                egui::Grid::new("basics").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label("Length");
+                    // open-ended: the source road (times Repeats) is the real limit
+                    ui.add(
+                        egui::DragValue::new(&mut p.length_m)
+                            .range(1000.0..=f32::MAX)
+                            .speed(100.0)
+                            .suffix(" m"),
+                    )
+                    .on_hover_text(if p.generated {
+                        "Length of the generated road (type a length or drag)"
+                    } else {
+                        "Type a length or drag. The build picks the closest length the \
+                         source stage allows: about 90 % of its road times Repeats"
+                    });
+                    ui.end_row();
+                    ui.label("Seed");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut p.seed).range(1..=999_999))
+                            .on_hover_text("Each seed gives another stage; the same seed and settings the same one");
+                        if ui.button("🎲").on_hover_text("random seed").clicked() {
+                            p.seed = (std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.subsec_nanos())
+                                .unwrap_or(1)
+                                % 999_999)
+                                + 1;
+                        }
+                    });
+                    ui.end_row();
+                });
+                if !p.generated && p.length_m > 15000.0 {
                     ui.small(
-                        "The stage above gives the start, the finish, the surface and the trees; \
-                         the road in between (Length) is generated: corners, pacenotes, ground and \
-                         trees along it. Off: the classic mode, the stage's own road cut into pieces \
-                         and joined in a new order (also for mixed stages and practice sequences).",
+                        "Long stage: may need Repeats above 1, takes longer to build and \
+                         more memory (also in the game).",
                     );
-                    ui.checkbox(&mut p.generated, "Generate the road between start and finish");
-                    ui.add_enabled_ui(p.generated, |ui| {
+                }
+            });
+            ui.add_space(10.0);
+            if let Some(job) = &self.job {
+                let k = job.total - job.remaining.len();
+                let prefix = if job.total > 1 { format!("stage {k} of {}: ", job.total) } else { String::new() };
+                ui.add(egui::ProgressBar::new(job.progress).desired_width(340.0).desired_height(30.0).animate(true)
+                    .fill(theme::ACCENT)
+                    .text(format!("{prefix}{} ({:.0} %)", job.phase, job.progress * 100.0)));
+            } else {
+                let label = if self.prefs.batch > 1 { format!("Generate {} stages", self.prefs.batch) } else { "Generate".to_string() };
+                if theme::primary(ui, ready, &label, 340.0)
+                    .on_hover_text(if self.prefs.install { "Build the stage and install it into the game (closes ACR)" } else { "Build the stage" })
+                    .clicked()
+                {
+                    self.start();
+                }
+            }
+            if !busy && ui.small_button("Open the last stage on the map").clicked() {
+                match load_preview(&self.out_for(self.prefs.seed)) {
+                    Ok(pv) => {
+                        self.preview = Some(pv);
+                        self.show_stock = false;
+                    }
+                    Err(e) => self.log.push_str(&format!("preview: {e}\n")),
+                }
+            }
+            ui.add_enabled_ui(!busy, |ui| {
+                let p = &mut self.prefs;
+                if p.generated {
+                    theme::section(ui, "Road");
+                    egui::CollapsingHeader::new("Corners, straights and hills").id_salt("gen_road").show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Pacenotes");
                             ui.add(
@@ -2225,6 +2269,8 @@ impl eframe::App for App {
                         if p.gen_slow + p.gen_medium + p.gen_fast <= 0.0 {
                             p.gen_medium = 1.0;
                         }
+                    });
+                    egui::CollapsingHeader::new("Width, land and forest").id_salt("gen_land").show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Road width");
                             ui.add(egui::DragValue::new(&mut p.gen_width).range(0.0..=12.0).speed(0.1).suffix(" m"))
@@ -2248,80 +2294,42 @@ impl eframe::App for App {
                         )
                         .on_hover_text("0: open land, 1: the default forest, 1.5: dense");
                     });
-                });
-                if ui.button("List pieces / inspect stock map")
-                    .on_hover_text("Load every source road section, its section IDs and the full elevation profile")
-                    .clicked()
-                {
-                    want_segments = true;
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Length");
-                    // open-ended: the source road (times Repeats) is the real limit
-                    ui.add(
-                        egui::DragValue::new(&mut p.length_m)
-                            .range(1000.0..=f32::MAX)
-                            .speed(100.0)
-                            .suffix(" m"),
-                    )
-                    .on_hover_text(
-                        "Type a length or drag. The build picks the closest length the \
-                         source stage allows: about 90 % of its road times Repeats",
-                    );
-                });
-                if p.length_m > 15000.0 {
+                } else {
+                    theme::section(ui, "Classic options");
+                egui::CollapsingHeader::new(if p.mix.is_empty() {
+                    "Mix in other stages".to_string()
+                } else {
+                    format!("Mix in other stages ({})", p.mix.len())
+                })
+                .id_salt("mix")
+                .default_open(!p.mix.is_empty())
+                .show(ui, |ui| {
                     ui.small(
-                        "Long stage: may need Repeats above 1, takes longer to build and \
-                         more memory (also in the game).",
+                        "Experimental: the stage above is the start and finish, roads from these \
+                         stages (any rally) are joined in between. Each mixed stage costs memory \
+                         in the game.",
                     );
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Seed");
-                    ui.add(egui::DragValue::new(&mut p.seed).range(1..=999_999));
-                    if ui.small_button("🎲").on_hover_text("random seed").clicked() {
-                        p.seed = (std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.subsec_nanos())
-                            .unwrap_or(1)
-                            % 999_999)
-                            + 1;
-                    }
-                    ui.label("Batch");
-                    ui.add(egui::DragValue::new(&mut p.batch).range(1..=50))
-                        .on_hover_text("Build this many stages (seed, seed+1, ...)");
-                });
-                ui.add_enabled_ui(!p.use_sequence && !p.generated, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Repeats");
-                        ui.add(egui::DragValue::new(&mut p.max_uses).range(1..=5))
-                            .on_hover_text("How often a piece of road may appear. 1: each piece at most once \
-                                            (length up to ~90 % of the original); 2-3: longer stages from \
-                                            repeated pieces (each repeat costs some memory in the game)");
-                    });
-                });
-                egui::CollapsingHeader::new("Experimental")
-                    .default_open(p.min_piece_m.round() != DEFAULT_MIN_PIECE)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Shortest piece");
-                            ui.add(egui::DragValue::new(&mut p.min_piece_m).range(50.0..=1000.0)
-                                .speed(10.0).suffix(" m"))
-                                .on_hover_text("Shortest piece of road between two tile crossings that the \
-                                                stage may be built from (default 250 m). Smaller values make \
-                                                the gray sections of the stock map usable, but give more \
-                                                joins close together: more seams, bends and possible steps. \
-                                                Click 'List pieces' again to see the pieces it allows.");
-                            if p.min_piece_m.round() != DEFAULT_MIN_PIECE && ui.small_button("Default").clicked() {
-                                p.min_piece_m = DEFAULT_MIN_PIECE;
+                    for (id, name) in STAGES.iter().filter(|s| s.0 != p.stage) {
+                        let mut on = p.mix.iter().any(|m| m == id);
+                        if ui.checkbox(&mut on, *name).changed() {
+                            if on {
+                                p.mix.push(id.to_string());
+                            } else {
+                                p.mix.retain(|m| m != id);
                             }
-                        });
+                        }
+                    }
+                    ui.add_enabled_ui(!p.mix.is_empty(), |ui| {
+                        ui.checkbox(&mut p.concat, "Drive them whole, one after the other")
+                            .on_hover_text(
+                                "No search: the stage above, then each ticked stage in that order, \
+                                 joined where the roads meet most gently (Length and Seed are not used)",
+                            );
                     });
+                });
                 egui::CollapsingHeader::new("Sequence (choose the pieces yourself)")
                     .default_open(p.use_sequence)
                     .show(ui, |ui| {
-                        if p.generated {
-                            ui.small("Not used with a generated road.");
-                        }
                         ui.checkbox(&mut p.use_sequence, "Build this sequence instead of a seed")
                             .on_hover_text("e.g. 0-1 7-11 7-11r 7-11 18-19 to practise piece 7-11 three times. \
                                             Numbers are tile crossings (see 'List pieces'), r = backwards; \
@@ -2350,48 +2358,62 @@ impl eframe::App for App {
                             ui.small(note);
                         }
                     });
-                ui.label("Foliage (untick to leave out for performance):");
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut p.forest, "Forest");
-                    ui.checkbox(&mut p.grass, "Grass & rocks");
-                    ui.checkbox(&mut p.foliage, "Ground grass");
-                });
-                ui.checkbox(&mut p.install, "Install into the game (closes ACR)");
-                ui.add_enabled(p.install, egui::Checkbox::new(&mut p.launch, "Start ACR afterwards"));
-                block_changed = ui.checkbox(&mut p.block_online, "Block ACR online while a stage is installed")
-                    .on_hover_text("Adds a Windows Firewall rule for acr.exe while a generated stage is installed and \
-                                    removes it on uninstall, so no times reach the online leaderboards. \
-                                    Windows asks for admin rights each time it changes.")
-                    .changed();
-            });
-            ui.add_space(8.0);
-            let ready = steam::is_acr_dir(Path::new(&self.prefs.acr_dir))
-                && (BACKEND.is_some() && !self.prefs.use_python
-                    || Path::new(&self.prefs.backend_dir).join("stagegen").is_dir());
-            ui.horizontal(|ui| {
-                if let Some(job) = &self.job {
-                    ui.vertical(|ui| {
-                        let k = job.total - job.remaining.len();
-                        let prefix = if job.total > 1 { format!("stage {k} of {}: ", job.total) } else { String::new() };
-                        ui.add(egui::ProgressBar::new(job.progress).desired_width(300.0).animate(true)
-                            .text(format!("{prefix}{} ({:.0} %)", job.phase, job.progress * 100.0)));
+                    egui::CollapsingHeader::new("Pieces and repeats").id_salt("pieces").show(ui, |ui| {
+                ui.add_enabled_ui(!p.use_sequence && !p.generated, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Repeats");
+                        ui.add(egui::DragValue::new(&mut p.max_uses).range(1..=5))
+                            .on_hover_text("How often a piece of road may appear. 1: each piece at most once \
+                                            (length up to ~90 % of the original); 2-3: longer stages from \
+                                            repeated pieces (each repeat costs some memory in the game)");
                     });
-                } else if ui.add_enabled(ready, egui::Button::new("▶  Generate").min_size([140.0, 30.0].into())).clicked() {
-                    self.start();
-                }
-                if !busy && ui.button("Open last").clicked() {
-                    match load_preview(&self.out_for(self.prefs.seed)) {
-                        Ok(pv) => {
-                            self.preview = Some(pv);
-                            self.show_stock = false;
+                });
+                egui::CollapsingHeader::new("Experimental")
+                    .default_open(p.min_piece_m.round() != DEFAULT_MIN_PIECE)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Shortest piece");
+                            ui.add(egui::DragValue::new(&mut p.min_piece_m).range(50.0..=1000.0)
+                                .speed(10.0).suffix(" m"))
+                                .on_hover_text("Shortest piece of road between two tile crossings that the \
+                                                stage may be built from (default 250 m). Smaller values make \
+                                                the gray sections of the stock map usable, but give more \
+                                                joins close together: more seams, bends and possible steps. \
+                                                Click 'List pieces' again to see the pieces it allows.");
+                            if p.min_piece_m.round() != DEFAULT_MIN_PIECE && ui.small_button("Default").clicked() {
+                                p.min_piece_m = DEFAULT_MIN_PIECE;
+                            }
+                        });
+                    });
+                        if ui.button("List pieces / inspect stock map")
+                            .on_hover_text("Load every source road section, its section IDs and the full elevation profile")
+                            .clicked()
+                        {
+                            want_segments = true;
                         }
-                        Err(e) => self.log.push_str(&format!("preview: {e}\n")),
-                    }
+                    });
                 }
+                theme::section(ui, "Options");
+                egui::CollapsingHeader::new("Foliage, install, batch").id_salt("options").show(ui, |ui| {
+                    ui.label("Foliage (untick to leave out for performance):");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut p.forest, "Forest");
+                        ui.checkbox(&mut p.grass, "Grass & rocks");
+                        ui.checkbox(&mut p.foliage, "Ground grass");
+                    });
+                    ui.checkbox(&mut p.install, "Install into the game (closes ACR)");
+                    ui.add_enabled(p.install, egui::Checkbox::new(&mut p.launch, "Start ACR afterwards"));
+                    ui.horizontal(|ui| {
+                        ui.label("Batch");
+                        ui.add(egui::DragValue::new(&mut p.batch).range(1..=50))
+                            .on_hover_text("Build this many stages (seed, seed+1, ...)");
+                    });
+                });
             });
             if !self.installed.is_empty() {
-                ui.separator();
-                egui::CollapsingHeader::new(format!("Installed stages ({})", self.installed.len()))
+                theme::section(ui, &format!("Installed stages ({})", self.installed.len()));
+                egui::CollapsingHeader::new("in the game: Free Practice, under their rally")
+                    .id_salt("installed")
                     .default_open(true)
                     .show(ui, |ui| {
                         let list = self.installed.clone();
@@ -2443,13 +2465,11 @@ impl eframe::App for App {
                 ui.colored_label(egui::Color32::from_rgb(230, 170, 60), "Experimental stage: not yet verified in-game.");
             }
             if let Some(pv) = &self.preview {
-                ui.separator();
-                ui.label(format!("{}: {:.2} km, {} pieces, {} pacenotes", pv.name, pv.length / 1000.0,
+                ui.add_space(4.0);
+                ui.small(format!("On the map: {}: {:.2} km, {} pieces, {} pacenotes", pv.name, pv.length / 1000.0,
                                  pv.joins.len() + 1, pv.notes));
             }
-            ui.separator();
-            ui.separator();
-            ui.strong("🔗 Share a stage");
+            theme::section(ui, "Share");
             ui.label("A code is all a friend needs: it rebuilds exactly the stage on the map, on their PC.");
             match self.preview.as_ref().map(|pv| pv.share_code.clone()).filter(|c| !c.is_empty()) {
                 Some(code) => {
@@ -2497,9 +2517,55 @@ impl eframe::App for App {
             if let Some(n) = &self.share_note {
                 ui.small(n);
             }
-            ui.small("Installed stages have their own 📋 Share button in the list above.");
-            ui.add_space(4.0);
-            egui::CollapsingHeader::new("Bug report").show(ui, |ui| {
+            ui.add_space(10.0);
+            ui.small(format!("ACR Remixer {VERSION} · © 2026 hiro98 (vale981) and contributors"));
+          });
+        });
+
+        let mut show_settings = self.show_settings;
+        egui::Window::new("SETTINGS")
+            .open(&mut show_settings)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(480.0)
+            .show(ctx, |ui| {
+                theme::section(ui, "Look");
+                ui.horizontal(|ui| {
+                    for c in [theme::Choice::System, theme::Choice::Dark, theme::Choice::Light] {
+                        if ui.selectable_value(&mut self.prefs.theme, c, c.label()).changed() {
+                            theme_changed = true;
+                        }
+                    }
+                });
+                theme::section(ui, "Folders");
+                ui.add_enabled_ui(!busy, |ui| {
+                    let p = &mut self.prefs;
+                    let acr_ok = steam::is_acr_dir(Path::new(&p.acr_dir));
+                    path_row(ui, "ACR", &mut p.acr_dir, acr_ok);
+                    if ui.small_button("detect").clicked() {
+                        if let Some(d) = steam::detect_acr() {
+                            p.acr_dir = d.display().to_string();
+                        }
+                    }
+                    path_row(ui, "Output", &mut p.out_dir, true);
+                    if BACKEND.is_some() {
+                        ui.checkbox(&mut p.use_python, "Use Python backend (development)");
+                    }
+                    if p.use_python || BACKEND.is_none() {
+                        let be_ok = Path::new(&p.backend_dir).join("stagegen").is_dir();
+                        path_row(ui, "Backend", &mut p.backend_dir, be_ok);
+                        path_row(ui, "Python", &mut p.python, true);
+                    }
+                });
+                theme::section(ui, "Online");
+                ui.add_enabled_ui(!busy, |ui| {
+                    block_changed = ui.checkbox(&mut self.prefs.block_online, "Block ACR online while a stage is installed")
+                        .on_hover_text("Adds a Windows Firewall rule for acr.exe while a generated stage is installed and \
+                                        removes it on uninstall, so no times reach the online leaderboards. \
+                                        Windows asks for admin rights each time it changes.")
+                        .changed();
+                });
+                theme::section(ui, "Bug report");
                 if ui.button("Export bug report").on_hover_text(
                     "Writes one text file (settings, last log, ACR crash reports; your user name is hidden) \
                      to attach to a bug report").clicked()
@@ -2512,17 +2578,18 @@ impl eframe::App for App {
                         Err(e) => self.log.push_str(&format!("bug report: {e}\n")),
                     }
                 }
-                ui.small(format!("ACR Remixer {VERSION}"));
+                ui.add_space(6.0);
+                ui.small(format!("ACR Remixer {VERSION} · © 2026 hiro98 (vale981) and contributors"));
+                ui.horizontal(|ui| {
+                    ui.small("Free software under the GNU GPL v3 or later, without any warranty.");
+                    ui.hyperlink_to(egui::RichText::new("License").small(),
+                                    "https://github.com/vale981/acr-remixer/blob/main/LICENSE");
+                });
             });
-            ui.add_space(6.0);
-            ui.small(format!("ACR Remixer {VERSION} · © 2026 hiro98 (vale981) and contributors"));
-            ui.horizontal(|ui| {
-                ui.small("Free software under the GNU GPL v3 or later, without any warranty.");
-                ui.hyperlink_to(egui::RichText::new("License").small(),
-                                "https://github.com/vale981/acr-remixer/blob/main/LICENSE");
-            });
-          });
-        });
+        self.show_settings = show_settings;
+        if theme_changed {
+            theme::apply(ctx, self.prefs.theme);
+        }
 
         if block_changed && !busy {
             self.sync_firewall();
@@ -2575,9 +2642,12 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Map, "Map");
-                ui.selectable_value(&mut self.tab, Tab::Elevation, "Elevation");
-                ui.selectable_value(&mut self.tab, Tab::Log, "Log");
+                theme::tabs(
+                    ui,
+                    &mut self.tab,
+                    &[(Tab::Map, "Map"), (Tab::Elevation, "Elevation"), (Tab::Log, "Log")],
+                    110.0,
+                );
                 let has_current_stock = self.source_preview.as_ref()
                     .is_some_and(|source| source.level == self.prefs.stage);
                 if has_current_stock {
