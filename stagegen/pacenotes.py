@@ -56,7 +56,11 @@ def _beside(points, station, section, half, s0, s1):
     out = []
     for side in (inner, -inner):
         D = np.asarray(section(ss, side * (h + off)), float)
-        drop = np.nanmin(D[:, 1:] - D[:, :1], axis=1) if np.isfinite(D).any() else np.full(len(ss), np.nan)
+        X = D[:, 1:] - D[:, :1]
+        drop = np.full(len(ss), np.nan)  # (unknown where nothing beside the road is known)
+        known = np.isfinite(X).any(axis=1)
+        if known.any():
+            drop[known] = np.nanmin(X[known], axis=1)
         out.append(drop)
     din, dout = out
     ok_in, ok_out = np.isfinite(din), np.isfinite(dout)
