@@ -140,7 +140,7 @@ get `R3:` codes that name every stage used).
   the menu entries. *Uninstall* removes them; original game files are never
   changed.
 - **Online / leaderboards:** generated stages are meant for offline
-  practice. The optional *Block ACR online* setting adds a firewall rule
+  practice. The optional *Block ACR online* setting (⚙ *Settings*) adds a firewall rule
   while a generated stage is installed.
 - **Foliage:** *Forest / Grass & rocks / Ground grass* can be unticked on
   slower PCs.
@@ -150,6 +150,7 @@ get `R3:` codes that name every stage used).
 - The ground around generated roads is plainer than the originals': one
   even mix of the location's ground layers, no distant mountains.
 - Side roads and junctions of the original stages are not carried over.
+- In places a smooth, shiny strip lies between the road and its verge.
 
 ---
 
