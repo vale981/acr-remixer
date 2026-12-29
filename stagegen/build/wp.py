@@ -848,6 +848,45 @@ def _giant_mesh_components(fs, pk: Package, limit_m: float) -> dict:
     return out
 
 
+def _even_ground(fs, mi_path: str):
+    """A terrain material instance with constant copies of its blend masks
+    (their mean: the stage's usual mix of layers) and a flat normal map, at
+    its own tile size. Returns ({package path: bytes}, description) or None
+    when its masks aren't the usual three streaming virtual textures (a
+    plain texture in those slots reads zero)."""
+    from .vtmask import bc5_flat_block, constant_vt_bulk, dxt5_block, mask_mean
+
+    if mi_path not in fs.index:
+        return None
+    even_ = {}
+    for n_ in Package(fs.read(mi_path)).imported_package_names():
+        m_ = re.search(r"/TerrainMasks/.*_(M[12]|N)$", str(n_))
+        bp_ = "acr/Content/" + str(n_)[len("/Game/") :]
+        if not (m_ and bp_ + ".uasset" in fs.index and bp_ + ".ubulk" in fs.index):
+            continue
+        bulk_ = fs.read(bp_ + ".ubulk")
+        try:
+            if m_.group(1) == "N":
+                even_[bp_] = (constant_vt_bulk(bulk_, bc5_flat_block()), "flat")
+            else:
+                mean_ = mask_mean(bulk_)
+                even_[bp_] = (constant_vt_bulk(bulk_, dxt5_block(mean_)), "/".join(f"{v:.0f}" for v in mean_))
+        except ValueError:
+            continue
+    if len(even_) != 3:
+        return None
+    pkgs = {mi_path: fs.read(mi_path)}  # its own tile size
+    for bp_, (bulk_, _) in even_.items():
+        pkgs[bp_ + ".uasset"] = fs.read(bp_ + ".uasset")
+        pkgs[bp_ + ".ubulk"] = bulk_
+    desc = (
+        mi_path.rsplit("/", 1)[-1].removesuffix(".uasset")
+        + ": "
+        + ", ".join(f"{k.rsplit('/', 1)[-1]} {v}" for k, (_, v) in sorted(even_.items()))
+    )
+    return pkgs, desc
+
+
 def _background_meshes(fs, main: Package, backdrop_too: bool = False) -> list[str]:
     """Background mesh packages placed by the main level: imported static meshes
     with BG in the name (SM_S4HafrensSouthBG2, SM_ElatiaExtraBG04, SM_BGSet7_new).
@@ -3443,38 +3482,11 @@ def build_wp_stage(
             # grey). The copies stay streaming virtual textures: a plain
             # texture in those slots reads zero.
             if terr_mat and terr_mat.startswith("/Game/"):
-                from .vtmask import bc5_flat_block, constant_vt_bulk, dxt5_block, mask_mean
-
                 tp_ = "acr/Content/" + terr_mat[len("/Game/") :] + ".uasset"
-                even_ = {}
-                if tp_ in fs.index:
-                    for n_ in Package(fs.read(tp_)).imported_package_names():
-                        m_ = re.search(r"/TerrainMasks/.*_(M[12]|N)$", str(n_))
-                        bp_ = "acr/Content/" + str(n_)[len("/Game/") :]
-                        if not (m_ and bp_ + ".uasset" in fs.index and bp_ + ".ubulk" in fs.index):
-                            continue
-                        bulk_ = fs.read(bp_ + ".ubulk")
-                        try:
-                            if m_.group(1) == "N":
-                                even_[bp_] = (constant_vt_bulk(bulk_, bc5_flat_block()), "flat")
-                            else:
-                                mean_ = mask_mean(bulk_)
-                                even_[bp_] = (
-                                    constant_vt_bulk(bulk_, dxt5_block(mean_)),
-                                    "/".join(f"{v:.0f}" for v in mean_),
-                                )
-                        except ValueError:
-                            continue
-                if len(even_) == 3:
-                    new_pkgs[tp_] = fs.read(tp_)  # its own tile size
-                    for bp_, (bulk_, _) in even_.items():
-                        new_pkgs[bp_ + ".uasset"] = fs.read(bp_ + ".uasset")
-                        new_pkgs[bp_ + ".ubulk"] = bulk_
-                    rep.checks.append(
-                        f"synthetic ground: even ground ({terr_mat.rsplit('/', 1)[-1]}: "
-                        + ", ".join(f"{k.rsplit('/', 1)[-1]} {v}" for k, (_, v) in sorted(even_.items()))
-                        + ")"
-                    )
+                even_ = _even_ground(fs, tp_)
+                if even_ is not None:
+                    new_pkgs.update(even_[0])
+                    rep.checks.append(f"synthetic ground: even ground ({even_[1]})")
             # the templates' most common vertex colours: their materials read
             # layers from them (white everywhere showed mirror-like puddles
             # and sand)
