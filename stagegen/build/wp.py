@@ -2745,8 +2745,19 @@ def build_wp_stage(
 
             synth_field_ = ground_field(new_cl, relief=cfg.synthetic_relief)
             # well below (it only writes the colours): 1.5 m down, its coarse
-            # faces came up through the strip in places
-            filler_h = lambda xy: synth_field_(xy) - 4.0  # noqa: E731
+            # faces came up through the strip in places. And under the strip's
+            # own ground where that is lower than the smooth field: where the
+            # real road is bent onto the generated one, its cross-section (a
+            # cutting) lay deeper, and the filler showed over the road as a
+            # smooth, blotchy surface (24 km Hafren South, 2.2 km in)
+            if synth_ground_z is not None:
+
+                def filler_h(xy, f_=synth_field_, g_=synth_ground_z):
+                    xy = np.atleast_2d(xy)
+                    return np.minimum(f_(xy) - 4.0, g_(xy[:, :2]) - 3.0)
+
+            else:
+                filler_h = lambda xy: synth_field_(xy) - 4.0  # noqa: E731
 
         # the filler is coarse (triangles up to ~100 m): a triangle can span a
         # dip with its corners on both slopes and its face above the road
