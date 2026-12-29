@@ -128,7 +128,7 @@ def decode(code: str) -> ShareCode:
                 "this is a code from ACR Remixer 0.1.x; those describe the search settings, "
                 "and newer versions find a different stage with them"
             )
-        raise ShareCodeError("not a share code (they start with R2:)")
+        raise ShareCodeError("not a share code (they start with R2:, R3: or G1:)")
     parts = code.split(":")
     ver = parts[0].upper()
     if ver not in (VERSION, VERSION_MIXED):
@@ -217,3 +217,132 @@ def from_states(level: str, states, cuts, foliage: str, fp: str, mix=None, mix_f
         src.append(k)
     others = [ws.stage.name for ws in mix.sources[1:]]
     return encode(level, pieces, foliage, fp, others, mix_fps, src)
+
+
+# ---- generated stages (G1)
+#
+#     G1:WalesS4HafrenSouth:23500:280676:c=slow=58+medium=46+fast=36,s=25-380,...:FGL:a3f1:K7
+#     |  |                  |     |      |                                         |   |    checksum
+#     |  |                  |     |      the generator's settings (key=value)     |   source fingerprint
+#     |  |                  |     seed                                             foliage
+#     |  |                  length of the generated road (m)
+#     |  source level (its start and finish)
+#     the generator's version
+#
+# A generated road is the seed's draws, so the code names the settings, not
+# the road; GEN_VERSION pins the generator that drew it. Bump it with any
+# change that gives other roads for the same settings (the order or kind of
+# random draws, the road model, the clearance rules): an older code is then
+# refused with a message instead of building another road.
+
+GEN_VERSION = "G1"
+
+# key -> the build command's option (dest); values are floats unless listed in _GEN_TEXT
+_GEN_KEYS = {
+    "c": "corners",
+    "s": "straights",
+    "a": "alternate",
+    "h": "hills",
+    "k": "crests",
+    "j": "jumps",
+    "f": "follow",
+    "m": "road_model",
+    "w": "road_width",
+    "v": "road_width_var",
+    "r": "relief",
+    "t": "forest_density",
+    "n": "pacenotes",
+}
+_GEN_TEXT = {"corners", "straights", "road_model", "pacenotes"}
+# text values: ':' ',' ' ' have other meanings in a code
+_ESC = ((":", "="), (",", "+"), (" ", "_"))
+
+
+@dataclass(frozen=True)
+class GenCode:
+    level: str
+    length: int  # m
+    seed: int
+    settings: tuple[tuple[str, object], ...]  # (option dest, value): only those that were set
+    foliage: str
+    fingerprint: str
+
+    @property
+    def forest(self) -> bool:
+        return self.foliage[0] == "F"
+
+    @property
+    def grass(self) -> bool:
+        return self.foliage[1] == "G"
+
+    @property
+    def foliage_tool(self) -> bool:
+        return self.foliage[2] == "L"
+
+
+def _num(v: float) -> str:
+    return repr(float(v)).removesuffix(".0")
+
+
+def encode_generated(level: str, length: float, seed: int, settings: dict, foliage: str, fp: str) -> str:
+    """settings: option dest -> value (None or '' = not set: left out)."""
+    toks = []
+    for key, dest in _GEN_KEYS.items():
+        v = settings.get(dest)
+        if v is None or v == "":
+            continue
+        if dest in _GEN_TEXT:
+            text = str(v).strip()
+            if any(new in text for _old, new in _ESC):
+                raise ValueError(f"{dest} {text!r}: '=', '+' and '_' can't go into a share code")
+            for old, new in _ESC:
+                text = text.replace(old, new)
+            toks.append(f"{key}={text}")
+        else:
+            toks.append(f"{key}={_num(v)}")
+    body = f"{GEN_VERSION}:{level}:{int(round(length))}:{int(seed)}:{','.join(toks)}:{foliage}:{fp}"
+    return f"{body}:{_checksum(body)}"
+
+
+def _decode_generated(parts: list[str]) -> GenCode:
+    if len(parts) != 8:
+        raise ShareCodeError(
+            f"incomplete share code (expected {GEN_VERSION}:stage:length:seed:settings:foliage:fingerprint:check)"
+        )
+    if _checksum(":".join(parts[:7])) != parts[7].upper():
+        raise ShareCodeError("the share code has a typo (checksum doesn't match)")
+    _, level, length, seed, toks, foliage, fp, _check = parts
+    if not (level and length.isdigit() and seed.isdigit()):
+        raise ShareCodeError("bad stage, length or seed in the share code")
+    if len(foliage) != 3 or any(c not in ok for c, ok in zip(foliage, ("F-", "G-", "L-"))):
+        raise ShareCodeError(f"bad foliage flags {foliage!r}")
+    settings = []
+    for tok in filter(None, toks.split(",")):
+        key, eq, val = tok.partition("=")
+        if not eq or key not in _GEN_KEYS:
+            raise ShareCodeError(f"unknown setting {tok!r} (made by a newer version?)")
+        dest = _GEN_KEYS[key]
+        if dest in _GEN_TEXT:
+            for old, new in reversed(_ESC):
+                val = val.replace(new, old)
+            settings.append((dest, val))
+        else:
+            try:
+                settings.append((dest, float(val)))
+            except ValueError:
+                raise ShareCodeError(f"bad value in {tok!r}") from None
+    return GenCode(level, int(length), int(seed), tuple(settings), foliage, fp.lower())
+
+
+def decode_any(code: str) -> ShareCode | GenCode:
+    """A stage code (R2/R3, `decode`) or a generated stage's (G1)."""
+    flat = "".join(code.split())
+    if flat[:1].upper() == "G":
+        parts = flat.split(":")
+        if parts[0].upper() != GEN_VERSION:
+            raise ShareCodeError(
+                f"a generated stage's code from another version ({parts[0]}; this version builds {GEN_VERSION}): "
+                "its road can't be drawn the same way here"
+            )
+        return _decode_generated(parts)
+    return decode(flat)

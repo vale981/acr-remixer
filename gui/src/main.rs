@@ -395,8 +395,8 @@ fn norm_code(code: &str) -> String {
     code.split_whitespace().collect()
 }
 
-/// The source levels named in a share code: one (R2), or the host and the
-/// mixed-in levels (R3: `Host+Other+...`).
+/// The source levels named in a share code: one (R2; G1, a generated
+/// stage's), or the host and the mixed-in levels (R3: `Host+Other+...`).
 fn code_levels(code: &str) -> Option<Vec<String>> {
     let c = norm_code(code);
     let mut parts = c.split(':');
@@ -406,7 +406,7 @@ fn code_levels(code: &str) -> Option<Vec<String>> {
         return None;
     }
     match (ver.as_str(), levels.len()) {
-        ("R2", 1) => Some(levels),
+        ("R2", 1) | ("G1", 1) => Some(levels),
         ("R3", n) if n >= 2 => Some(levels),
         _ => None,
     }
@@ -2490,7 +2490,7 @@ impl eframe::App for App {
                         self.share_note = Some("An old code (ACR Remixer 0.1.x): its settings are loaded, but this \
                             version finds a different stage with them. Ask for a new code.".into());
                     } else {
-                        self.share_note = Some("Not a share code (they start with R2: or R3:).".into());
+                        self.share_note = Some("Not a share code (they start with R2:, R3: or G1:).".into());
                     }
                 }
             });
@@ -2787,6 +2787,13 @@ mod tests {
         );
         assert_eq!(code_levels("R3:WalesS4HafrenSouth:0-1:FGL:a3f1:K7"), None);
         assert_eq!(code_levels("R2:A+B:0-1:FGL:a3f1.b2c4:K7"), None);
+    }
+
+    #[test]
+    fn generated_share_code_names_its_level() {
+        let c = "G1:WalesS4HafrenSouth:23500:280676:s=25-380,a=0.7:FGL:a3f1:K7";
+        assert_eq!(code_levels(c), Some(vec!["WalesS4HafrenSouth".into()]));
+        assert_eq!(code_levels("G1:A+B:1:1::FGL:a3f1:K7"), None);
     }
 
     #[test]

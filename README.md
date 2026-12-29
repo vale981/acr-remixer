@@ -100,8 +100,15 @@ The road and the ground around it are drawn as procedural mesh sections
 in the location's own road, shoulder and terrain materials, with wheel
 ruts along the generated line. Trees beside the road keep their collision.
 
-Generated stages have no share code yet; the same settings and seed build
-the same stage again.
+Generated stages get a **share code** with the location, length, seed and
+generator settings; loading it builds the same stage:
+
+```
+G1:WalesS4HafrenSouth:3000:77:c=slow=30+medium=50+fast=20,s=25-200,a=0.6,h=1.2,m=montecarlo=0.6+sweden=0.4,w=0,v=0.15,r=1,t=1:F-L:5751:8M
+```
+
+(`G1` is the road generator's version: a version that draws roads
+differently refuses older codes instead of building another road).
 
 ## Classic mode
 

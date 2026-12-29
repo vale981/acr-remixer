@@ -526,12 +526,37 @@ def _build_wp(a, paks: str) -> int:
         mix_fps=[fingerprint(s.stage) for s in mix.sources[1:]] if mix is not None else (),
     )
     if getattr(a, "synthetic_middle", 0):
-        # a share code describes pieces of the level only: not this stage
-        share_code = ""
+        # a generated road: the code names the generator's settings and seed
+        from .sharecode import _GEN_KEYS, encode_generated
+
+        fp_ = fingerprint(ws.stage)
+        gs_ = getattr(a, "gen_share", None)
+        if gs_ is not None and gs_.fingerprint != fp_:
+            print(
+                f"warning: share code: {a.level}'s data differs from where the code was made "
+                "(game update or different version); the result may differ"
+            )
+        try:
+            share_code = encode_generated(
+                a.level,
+                a.synthetic_middle,
+                a.seed,
+                {d: getattr(a, d, None) for d in _GEN_KEYS.values()},
+                foliage_flags(
+                    not getattr(a, "no_forest", False),
+                    not getattr(a, "no_grass", False),
+                    not getattr(a, "no_foliage", False),
+                ),
+                fp_,
+            )
+        except ValueError as e:
+            share_code = ""
+            print(f"no share code: {e}")
         print(
-            f"synthetic middle: {a.synthetic_middle:.0f} m generated between the start and finish pieces "
-            f"(seed {a.seed}); no share code (rebuild with the same --synthetic-middle and --seed)"
+            f"synthetic middle: {a.synthetic_middle:.0f} m generated between the start and finish pieces (seed {a.seed})"
         )
+        if share_code:
+            print(f"share code: {share_code}")
     else:
         print(f"share code: {share_code}")
     out = _out_dir(a)
@@ -696,19 +721,37 @@ def _stop_game() -> None:
 def _build(a) -> int:
     if getattr(a, "code", None):
         # a share code fixes the level, the pieces (snapped to cuts once the
-        # level is read, in _build_wp) and the foliage
-        from .sharecode import ShareCodeError, decode
+        # level is read, in _build_wp) and the foliage; a generated stage's
+        # code the level, the generator's settings and the seed
+        from .sharecode import GenCode, ShareCodeError, decode_any
 
         try:
-            a.share = decode(a.code)
+            share = decode_any(a.code)
         except ShareCodeError as e:
             print(f"error: share code: {e}")
             return 1
+        if isinstance(share, GenCode):
+            a.gen_share = share
+            a.level, a.seed, a.synthetic_middle = share.level, share.seed, float(share.length)
+            for dest, v in share.settings:
+                setattr(a, dest, v)
+            if getattr(a, "pacenotes", ""):  # (as main(): the length follows from the notes)
+                from .build.synth import pacenote_plan
+
+                a.synthetic_middle = float(len(pacenote_plan(a.pacenotes)[0]) * 2.0)
+            a.mix, a.concat, a.sequence = None, False, None
+            a.no_forest, a.no_grass, a.no_foliage = (not share.forest, not share.grass, not share.foliage_tool)
+            return _build_and_install(a)
+        a.share = share
         a.level = a.share.level
         a.mix = list(a.share.mix) or None
         a.concat = False
         a.no_forest, a.no_grass, a.no_foliage = (not a.share.forest, not a.share.grass, not a.share.foliage_tool)
         a.sequence = None
+    return _build_and_install(a)
+
+
+def _build_and_install(a) -> int:
     rc = _build_impl(a)
     if rc == 0 and (a.install or a.launch):
         from .progress import progress

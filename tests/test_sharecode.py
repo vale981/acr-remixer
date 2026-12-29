@@ -117,3 +117,50 @@ def test_fingerprint_prefers_the_raw_source_data():
 def test_real_stage_fingerprint_comes_from_game_data(hafren):
     st = hafren["ws"].stage
     assert len(st.source_id) == 40 and fingerprint(st) == st.source_id[:4]
+
+
+def test_generated_code_round_trip():
+    from stagegen.sharecode import GenCode, decode_any, encode_generated
+
+    settings = {
+        "corners": "slow:58,medium:46,fast:36",
+        "straights": "25-380",
+        "alternate": 0.7,
+        "hills": 1.0,
+        "crests": None,  # not set: left out
+        "road_model": "montecarlo:0.61,sweden:0.33",
+        "road_width": 0.0,
+        "road_width_var": 0.15,
+        "pacenotes": "",
+    }
+    code = encode_generated("WalesS4HafrenSouth", 23500.0, 280676, settings, "FG-", "a3f1")
+    assert code.startswith("G1:WalesS4HafrenSouth:23500:280676:")
+    g = decode_any(code[:20] + " \n" + code[20:])  # whitespace from pasting
+    assert isinstance(g, GenCode)
+    assert (g.level, g.length, g.seed, g.fingerprint) == ("WalesS4HafrenSouth", 23500, 280676, "a3f1")
+    assert (g.forest, g.grass, g.foliage_tool) == (True, True, False)
+    got = dict(g.settings)
+    assert "crests" not in got and "pacenotes" not in got
+    for k in ("corners", "straights", "alternate", "hills", "road_model", "road_width", "road_width_var"):
+        assert got[k] == settings[k]
+    # the same settings give the same code again
+    assert encode_generated(g.level, g.length, g.seed, got, g.foliage, g.fingerprint) == code
+
+
+def test_generated_code_pacenotes_and_errors():
+    from stagegen.sharecode import decode_any, encode_generated
+
+    notes = "L4 long into R2 tightens 100 crest R5"
+    code = encode_generated("GreeceS3Elatia", 2400, 1, {"pacenotes": notes}, "FGL", "b2c4")
+    assert dict(decode_any(code).settings)["pacenotes"] == notes
+    with pytest.raises(ShareCodeError, match="typo"):
+        decode_any(code[:-2] + ("AA" if code[-2:] != "AA" else "BB"))
+    with pytest.raises(ShareCodeError, match="another version"):
+        decode_any("G0" + code[2:])
+    with pytest.raises(ValueError):
+        encode_generated("GreeceS3Elatia", 2400, 1, {"pacenotes": "R2_long"}, "FGL", "b2c4")
+    with pytest.raises(ShareCodeError, match="newer version"):
+        body = "G1:GreeceS3Elatia:2400:1:z=1:FGL:b2c4"
+        from stagegen.sharecode import _checksum
+
+        decode_any(f"{body}:{_checksum(body)}")
